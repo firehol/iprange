@@ -300,3 +300,21 @@ func TestDatabaseIDFromPages(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveShrinkProof(t *testing.T) {
+	old, current := metaPage(2, 5), metaPage(3, 4)
+	for _, txn := range []uint64{2, 3} {
+		result, err := ResolveCommitAttempt(old, current, 4*format.PageSize, testDBID, txn, testNonce)
+		if err != nil || result != CommitAttemptCommitted {
+			t.Fatalf("resolution for %d: %v %v", txn, result, err)
+		}
+	}
+	for _, mode := range []Mode{ModeLiveReader, ModeWriter} {
+		result, err := Open(old, current, 4*format.PageSize, mode)
+		if err != nil || result.Meta.TxnID != 3 {
+			t.Fatalf("valid shrink: %v", err)
+		}
+		mustFormatInvalid(t, mustErr(Open(current, old, 4*format.PageSize, mode)))
+		mustFormatInvalid(t, mustErr(Open(old, metaPage(1, 4), 4*format.PageSize, mode)))
+	}
+}

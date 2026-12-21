@@ -355,8 +355,28 @@ func OpenLiveReaderChecked(path string, check func(clean string) error, probe fu
 func (m *Mapping) Size() uint64 { return m.size }
 
 // PhysicalSize returns the physical file extent: the size recorded at
-// open (the locked extent), extended by Grow.
+// open or writer claim, updated by Grow and Shrink.
 func (m *Mapping) PhysicalSize() uint64 { return m.physical }
+
+// ClaimExtent refreshes both lengths after the previous writer has left.
+// The caller holds the writer lease and has proved an exact committed file.
+func (m *Mapping) ClaimExtent(committed uint64) error {
+	if m.size == committed && m.physical == committed {
+		return nil
+	}
+	size, err := m.FileSize()
+	if err != nil {
+		return err
+	}
+	if size != committed {
+		return &format.Error{Code: format.CodeFormatInvalid, Detail: "file size changed during writer claim"}
+	}
+	if err := m.Remap(committed); err != nil {
+		return err
+	}
+	m.physical = size
+	return nil
+}
 
 // FileIdentity returns the device+inode of the mapped file from the
 // owner descriptor (Rust regular_identity over the held File). The

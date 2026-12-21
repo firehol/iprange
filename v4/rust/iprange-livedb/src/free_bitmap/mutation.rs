@@ -146,6 +146,9 @@ fn take_from_nonempty<S: BitmapStore>(
     let (leaf, depth, base) = descend_lowest(store, cursor, retired, &mut path)?;
     let (selected, word_index, word, bit_in_word) =
         select_leaf(store, &leaf, &path[..depth], base, limit)?;
+    if retired.as_slice().contains(&selected) {
+        return Err(Error::Corrupt("free bit names the original bitmap path"));
+    }
     if clear_leaf_bit(store, &leaf, word_index, word, bit_in_word)? {
         return Ok(selected);
     }
@@ -328,6 +331,7 @@ fn touch_cursor<S: BitmapStore>(
         Ok((header, born_txn == target_txn))
     })?;
     if private {
+        store.require_private_bitmap(page_number, expected_level)?;
         return Ok(Cursor {
             page_number,
             header,
@@ -412,3 +416,116 @@ fn new_subtree<S: BitmapStore>(store: &mut S, level: u16, bit: u32) -> Result<u3
 #[cfg(test)]
 #[path = "mutation_guard_tests.rs"]
 mod guard_tests;
+
+// Inspect first. A used tail must not cause a bitmap copy on every commit.
+pub(crate) fn tail_free<S: BitmapStore>(store: &S, page_number: u32, limit: u64) -> Result<bool> {
+    is_free(store, page_number, limit, (limit - 1) as u32)
+}
+
+pub(crate) fn is_free<S: BitmapStore>(
+    store: &S,
+    mut page_number: u32,
+    limit: u64,
+    bit: u32,
+) -> Result<bool> {
+    require_bit(limit, bit)?;
+    let mut level = required_level(limit)?;
+    while page_number != 0 {
+        let target = store.target_txn();
+        let (next, free) = store.inspect_page(page_number, |page| {
+            let header = parse(
+                page,
+                target,
+                Some(level),
+                crate::page_header::born_txn(page) != target,
+            )?;
+            if crate::page_header::born_txn(page) == target {
+                store.require_private_bitmap(page_number, level)?;
+            }
+            if level == 0 {
+                let word = bitmap_page::leaf_word(page, bitmap_page::leaf_word_index(bit))?;
+                return Ok((0, word & (1 << (bit % 64)) != 0));
+            }
+            Ok((
+                branch_child(page, &header, bitmap_page::child_index(bit, level)?, limit)?,
+                false,
+            ))
+        })?;
+        if level == 0 {
+            return Ok(free);
+        }
+        page_number = next;
+        level -= 1;
+    }
+    Ok(false)
+}
+
+pub(crate) fn take_tail<S: BitmapStore>(
+    store: &mut S,
+    root: &mut u32,
+    limit: u64,
+    retired: &mut RetiredPages,
+) -> Result<()> {
+    let bit = (limit - 1) as u32;
+    let mut cursor = touch_cursor(store, *root, required_level(limit)?, retired)?;
+    *root = cursor.page_number;
+    let mut path = [EMPTY_FRAME; (MAX_LEVEL + 1) as usize];
+    let mut depth = 0;
+    while cursor.header.level > 0 {
+        path[depth] = Frame {
+            page_number: cursor.page_number,
+            child_index: bitmap_page::child_index(bit, cursor.header.level)?,
+            level: cursor.header.level,
+        };
+        depth += 1;
+        cursor = descend_for_insert(store, cursor, bit, retired)?
+            .ok_or(Error::Corrupt("missing free tail path"))?;
+    }
+    validate_selected(
+        store,
+        cursor.page_number,
+        &path[..depth],
+        u64::from(bit),
+        limit,
+    )?;
+    if retired.as_slice().contains(&bit) {
+        return Err(Error::Corrupt("free bit names the original bitmap path"));
+    }
+    let index = bitmap_page::leaf_word_index(bit);
+    let word = store.inspect_page(cursor.page_number, |page| {
+        bitmap_page::leaf_word(page, index)
+    })?;
+    if !clear_leaf_bit(store, &cursor, index, word, u64::from(bit % 64))? {
+        prune_empty_path(store, root, &path, depth)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn lower_root<S: BitmapStore>(
+    store: &mut S,
+    root: &mut u32,
+    limit: u64,
+    retired: &mut RetiredPages,
+) -> Result<()> {
+    if *root == 0 || required_level(limit)? == required_level(limit - 1)? {
+        return Ok(());
+    }
+    let target = store.target_txn();
+    let (child, private) = store.inspect_page(*root, |page| {
+        let private = crate::page_header::born_txn(page) == target;
+        let header = parse(page, target, Some(required_level(limit)?), !private)?;
+        let child = branch_child(page, &header, 0, limit)?;
+        if header.item_count != 1 || child == 0 {
+            return Err(Error::Corrupt("invalid shrinking bitmap root"));
+        }
+        Ok((child, private))
+    })?;
+    if private {
+        store.require_private_bitmap(*root, required_level(limit)?)?;
+        store.discard_private(*root)?;
+    } else {
+        retired.push(*root)?;
+    }
+    *root = child;
+    Ok(())
+}

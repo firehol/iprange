@@ -43,7 +43,6 @@ pub(crate) struct PrivateCreationFailure {
 }
 
 impl PrivateCreationFailure {
-    #[cfg(all(test, any(target_os = "linux", target_vendor = "apple", windows)))]
     pub(crate) fn into_error(self) -> Error {
         match self.cleanup.cause {
             Some(cleanup) => Error::CleanupIncomplete {

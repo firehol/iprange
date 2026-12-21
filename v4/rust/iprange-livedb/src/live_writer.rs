@@ -160,6 +160,11 @@ impl LiveWriter {
             ));
         }
         cancellation.check()?;
+        if input.len() as u64 > MAX_METADATA_UNCOMPRESSED {
+            return Err(Error::InvalidArgument("metadata exceeds 20 MiB"));
+        }
+        self.core.begin_transaction()?;
+        self.recycle(cancellation)?;
         let result = self.stage_metadata_json(input);
         if result.is_ok() {
             self.check_metadata_cancellation(cancellation)?;
@@ -185,6 +190,11 @@ impl LiveWriter {
             ));
         }
         cancellation.check()?;
+        if self.core.metadata_json_len().is_none() {
+            return Ok(false);
+        }
+        self.core.begin_transaction()?;
+        self.recycle(cancellation)?;
         let result = self.stage_clear_metadata_json();
         if result.is_ok() {
             self.check_metadata_cancellation(cancellation)?;
@@ -247,21 +257,45 @@ impl LiveWriter {
         }
     }
 
+    fn recycle(&mut self, cancellation: &CancellationToken) -> Result<()> {
+        if !self.core.has_retirements() {
+            return Ok(());
+        }
+        let result = self
+            .reuse_bound(cancellation)
+            .and_then(|bound| self.core.recycle(bound, cancellation));
+        result.map_err(|cause| self.abort_after(cause))
+    }
+
+    fn reuse_bound(&mut self, cancellation: &CancellationToken) -> Result<u64> {
+        self.sidecar
+            .lock_gate_cancellable(Mode::Exclusive, cancellation)?;
+        let base = self.core.base_info().transaction_id;
+        let result = (|| {
+            verify_pair(&self.main_path, self.main_identity, &self.sidecar)?;
+            self.core.require_unchanged_base()?;
+            let oldest = self.sidecar.oldest_reader_cancellable(base, cancellation)?;
+            verify_pair(&self.main_path, self.main_identity, &self.sidecar)?;
+            // New readers can only pin the base or a later generation.
+            Ok(oldest.unwrap_or(base).min(base))
+        })();
+        let unlock = self.sidecar.unlock_gate();
+        if unlock.is_err() {
+            self.state = State::Unusable;
+        }
+        finish_with_cleanup(result, unlock)
+    }
+
     #[inline]
     pub(crate) fn mutate<T>(
         &mut self,
         operation: impl FnOnce(&mut WriterEdit<'_>) -> Result<T>,
     ) -> Result<T> {
         self.require_healthy()?;
-        let started = !self.core.has_draft();
+        debug_assert!(self.core.has_draft());
         let result = self.core.edit(operation);
         match result {
-            Ok(changed) => {
-                if started && !self.core.draft_changed() {
-                    self.discard_draft()?;
-                }
-                Ok(changed)
-            }
+            Ok(changed) => Ok(changed),
             Err(cause) => Err(self.abort_after(cause)),
         }
     }

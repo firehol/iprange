@@ -112,8 +112,20 @@ pub(crate) fn open_meta_pages<S: ByteSource>(
     require_geometry(physical_bytes)?;
     let identities = [identity_readable(page0), identity_readable(page1)];
     require_same_identity(identities)?;
-    let candidates = identities
+    let mut candidates = identities
         .map(|identity| identity.and_then(|identity| bootstrap_valid(identity, physical_bytes)));
+    if mode != OpenMode::ImmutableReader {
+        for slot in 0..2 {
+            if let (Ok(old), Err(MetaProblem::PhysicalLength), Ok(new)) =
+                (identities[slot], candidates[slot], candidates[1 - slot])
+            {
+                // Pair selection still checks parity. Only the successor may be mapped.
+                if old.meta.txn_id.checked_add(1) == Some(new.txn_id) {
+                    candidates[slot] = bootstrap_valid(old, u64::MAX);
+                }
+            }
+        }
+    }
     let (meta, selection, selected_meta_page) =
         select_candidates(page0, page1, candidates[0], candidates[1])?;
     finish_open(meta, selection, selected_meta_page, physical_bytes, mode)
@@ -145,11 +157,11 @@ pub(crate) fn resolve_commit_attempt<S: ByteSource>(
     }
 
     let identities = [identity_readable(page0), identity_readable(page1)];
-    let candidates = identities
-        .map(|identity| identity.and_then(|identity| bootstrap_valid(identity, physical_bytes)));
-    let [Ok(meta0), Ok(meta1)] = candidates else {
+    // Writer selection already proved both headers, including a longer predecessor.
+    let [Ok(left), Ok(right)] = identities else {
         return Err(BootstrapError::CurrentGenerationUnprovable);
     };
+    let [meta0, meta1] = [left.meta, right.meta];
     if [meta0, meta1]
         .iter()
         .any(|meta| meta.txn_id == transaction_id && meta.commit_nonce == commit_nonce)

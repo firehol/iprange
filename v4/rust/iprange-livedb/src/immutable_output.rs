@@ -97,6 +97,8 @@ pub(crate) struct Builder {
     fault_protection: bool,
     membership_references: reference_batch::ReferenceBatch,
     structure_references: reference_batch::ReferenceBatch,
+    pub(crate) streaming_union: bool,
+    deferred_counts: Vec<u64>,
     metadata_staged: bool,
     failed: bool,
 }
@@ -206,6 +208,8 @@ impl Builder {
             fault_protection: crate::worker::fault_protection_active(),
             membership_references,
             structure_references,
+            streaming_union: false,
+            deferred_counts: Vec::new(),
             metadata_staged: false,
             failed: false,
         })
@@ -473,7 +477,24 @@ impl Builder {
         membership::intern(self, source)
     }
 
+    // Only fresh unions have dense, stable IDs. Keep the existing batch
+    // path for higher IDs and for callers with no spare scan budget.
+    pub(crate) fn defer_union_counts(&mut self, heap: &mut Heap, bytes: u64) -> Result<u64> {
+        // Spend at most one eighth of the cache allowance, capped at 2 MiB.
+        let entries = (bytes.min(heap.remaining()) / 8 / std::mem::size_of::<u64>() as u64)
+            .min(1 << 18) as usize;
+        let before = heap.remaining();
+        self.deferred_counts = heap.filled(entries, 0, "private union reference counts")?;
+        Ok(before - heap.remaining())
+    }
+
     fn add_membership_reference(&mut self, value: u32) -> Result<()> {
+        if let Some(count) = self.deferred_counts.get_mut(value.wrapping_sub(1) as usize) {
+            *count = count
+                .checked_add(1)
+                .ok_or(Error::ArithmeticOverflow("membership reference count"))?;
+            return Ok(());
+        }
         match self.membership_references.add(value)? {
             reference_batch::Add::Added => return Ok(()),
             reference_batch::Add::Direct => return self.apply_membership_reference(value),
@@ -566,6 +587,23 @@ impl Builder {
         self.meta.membership_id_limit = state.id_limit;
     }
 
+    pub(crate) fn release_completed_chunks(&self, released: &mut u64, revisit: &mut u64) {
+        let end = self.meta.page_count / CHUNK_PAGES * CHUNK_PAGES;
+        // Dictionary probes bring older chunks back. Sweep them again
+        // with bounded work per checkpoint, even for very large outputs.
+        if let Some((start, pages)) = revisit_pages(*released, revisit) {
+            self.mapping
+                .release_range(start * PAGE_SIZE as u64, pages * PAGE_SIZE as u64);
+        }
+        if end > *released {
+            self.mapping.release_range(
+                *released * PAGE_SIZE as u64,
+                (end - *released) * PAGE_SIZE as u64,
+            );
+            *released = end;
+        }
+    }
+
     #[inline]
     fn protected_region(&self) -> Result<Option<(*const u8, usize)>> {
         self.fault_protection
@@ -586,6 +624,11 @@ fn finish(output: &mut Builder) -> Result<()> {
     )?;
     output.meta.range_root = range_root;
     output.meta.range_record_count = range_record_count;
+    if output.streaming_union {
+        output
+            .mapping
+            .release_range(0, output.meta.page_count * PAGE_SIZE as u64);
+    }
     seal_pages(output)?;
     let bytes = output
         .meta
@@ -619,6 +662,18 @@ fn reserve_page(meta: &mut MetaV4, budget: OutputBudget) -> Result<u32> {
     Ok(page)
 }
 
+const CHUNK_PAGES: u64 = 4096;
+
+fn revisit_pages(released: u64, cursor: &mut u64) -> Option<(u64, u64)> {
+    if released == 0 {
+        return None;
+    }
+    let start = *cursor;
+    let end = released.min(start + 2 * CHUNK_PAGES);
+    *cursor = if end == released { 0 } else { end };
+    Some((start, end - start))
+}
+
 fn seal_pages(output: &mut Builder) -> Result<()> {
     let region = output.protected_region()?;
     with_output_protection(region, || {
@@ -631,7 +686,27 @@ fn seal_pages(output: &mut Builder) -> Result<()> {
             if !page_header::owned_by(view, output.meta.txn_id) {
                 return Err(Error::Corrupt("immutable output page ownership is invalid"));
             }
+            if !output.deferred_counts.is_empty()
+                && page_header::page_type(view) == Some(membership_dictionary::codec::ID_LEAF)
+            {
+                membership_dictionary::codec::finish_counts(
+                    &mut page,
+                    output.meta.txn_id,
+                    &mut output.deferred_counts,
+                )?;
+            }
             page_checksum::seal_mapped(&mut page)?;
+            // Sealing walks the entire output again, including cold leaves.
+            let end = u64::from(page_number) + 1;
+            if output.streaming_union && end % CHUNK_PAGES == 0 {
+                output.mapping.release_range(
+                    (end - CHUNK_PAGES) * PAGE_SIZE as u64,
+                    CHUNK_PAGES * PAGE_SIZE as u64,
+                );
+            }
+        }
+        if output.deferred_counts.iter().any(|&count| count != 0) {
+            return Err(Error::Corrupt("unresolved private membership references"));
         }
         Ok(())
     })

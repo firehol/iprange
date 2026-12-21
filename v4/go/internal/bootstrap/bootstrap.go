@@ -99,6 +99,15 @@ func openMetaPages(p0, p1 []byte, physical uint64, mode Mode) (Result, error) {
 	}
 	e0 := validateMeta(m0, ok0, physical)
 	e1 := validateMeta(m1, ok1, physical)
+	// Only the fitting successor is selectable. selectBetween checks slot parity.
+	if mode != ModeImmutableReader {
+		if e1 == nil && e0 != nil && m0.TxnID+1 == m1.TxnID {
+			e0 = validateMeta(m0, ok0, ^uint64(0))
+		}
+		if e0 == nil && e1 != nil && m1.TxnID+1 == m0.TxnID {
+			e1 = validateMeta(m1, ok1, ^uint64(0))
+		}
+	}
 	meta, selection, page, err := selectBetween(p0, p1, m0, m1, ok0 && e0 == nil, ok1 && e1 == nil)
 	if err != nil {
 		if err == errNoBootstrapMeta {

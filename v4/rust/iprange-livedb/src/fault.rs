@@ -10,3 +10,13 @@ pub(crate) fn crash(point: &'static str) {
 #[cfg(not(test))]
 #[inline(always)]
 pub(crate) fn crash(_point: &'static str) {}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static TRIM_FAILURE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn trim_failure(after: bool) -> bool {
+    TRIM_FAILURE.with(|fail| fail.get() == Some(after))
+}

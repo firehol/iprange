@@ -40,6 +40,10 @@ impl<'a> GenerationReader<'a> {
         }
     }
 
+    pub(crate) fn release_resident_pages(self) {
+        self.mapping.release_range(0, self.mapping.len());
+    }
+
     pub(crate) fn output_spec(self) -> OutputSpec {
         OutputSpec {
             address_family: self.meta.address_family,

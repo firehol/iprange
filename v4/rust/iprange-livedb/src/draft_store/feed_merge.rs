@@ -87,15 +87,19 @@ impl DraftStore<'_> {
         &mut self,
         base: &Bootstrap,
         member: MembershipHandle,
-        create: bool,
+        existing: Option<u32>,
         cancellation: &CancellationToken,
     ) -> Result<FeedMerge> {
-        if create && self.draft.workflow_range_root == 0 {
+        if existing.is_none() && self.draft.workflow_range_root == 0 {
             return Ok(empty_result());
         }
         match base.meta.address_family {
-            AddressFamily::Ipv4 => self.merge_feed_family::<Ipv4Key>(base, member, cancellation),
-            AddressFamily::Ipv6 => self.merge_feed_family::<Ipv6Key>(base, member, cancellation),
+            AddressFamily::Ipv4 => {
+                self.merge_feed_family::<Ipv4Key>(base, member, existing, cancellation)
+            }
+            AddressFamily::Ipv6 => {
+                self.merge_feed_family::<Ipv6Key>(base, member, existing, cancellation)
+            }
         }
     }
 
@@ -103,12 +107,13 @@ impl DraftStore<'_> {
         &mut self,
         base: &Bootstrap,
         member: MembershipHandle,
+        existing: Option<u32>,
         cancellation: &CancellationToken,
     ) -> Result<FeedMerge> {
         let mut coverage_meta = self.draft.meta;
         coverage_meta.range_root = self.draft.workflow_range_root;
         coverage_meta.range_record_count = self.draft.workflow_range_count;
-        let policy = FeedPolicy::new(member);
+        let policy = FeedPolicy::new(member, existing, cancellation);
         let (input_intervals, finished) = range_merge::merge_coverage::<K, _>(
             self,
             &coverage_meta,
@@ -140,9 +145,13 @@ fn empty_result() -> FeedMerge {
     }
 }
 
-struct FeedPolicy<K> {
+const CACHE_SLOTS: usize = 128;
+
+struct FeedPolicy<'a, K> {
+    existing: Option<u32>,
+    cancellation: &'a CancellationToken,
     member: MembershipHandle,
-    cached: Option<CachedMembership>,
+    cached: [Option<CachedMembership>; CACHE_SLOTS],
     projection: Projection<K>,
 }
 
@@ -153,17 +162,23 @@ struct CachedMembership {
     new: Option<u32>,
 }
 
-impl<K> FeedPolicy<K> {
-    fn new(member: MembershipHandle) -> Self {
+impl<'a, K> FeedPolicy<'a, K> {
+    fn new(
+        member: MembershipHandle,
+        existing: Option<u32>,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
         Self {
             member,
-            cached: None,
+            existing,
+            cancellation,
+            cached: [None; CACHE_SLOTS],
             projection: Projection::default(),
         }
     }
 }
 
-impl<K: IpKey> Policy<K, ()> for FeedPolicy<K> {
+impl<K: IpKey> Policy<K, ()> for FeedPolicy<'_, K> {
     type Output = ScannedComparison;
 
     fn transform(
@@ -177,19 +192,30 @@ impl<K: IpKey> Policy<K, ()> for FeedPolicy<K> {
         let Some(old) = old else {
             return Ok(covered.then_some(member_id));
         };
-        if let Some(cached) = self
-            .cached
-            .filter(|cached| cached.old == old && cached.covered == covered)
-        {
-            return Ok(cached.new);
+        // A newly allocated feed cannot occur anywhere in the committed map.
+        if self.existing.is_none() && !covered {
+            return Ok(Some(old));
         }
-        let operation = if covered {
-            MembershipOperation::Union
+        // IDs remain stable until the draft finalizes its reference counts.
+        let slot = &mut self.cached[(old as usize % (CACHE_SLOTS / 2)) * 2 + usize::from(covered)];
+        if let Some(hit) = slot.filter(|entry| entry.old == old && entry.covered == covered) {
+            return Ok(hit.new);
+        }
+        let mut present = [0u8];
+        if let Some(index) = self.existing {
+            store.selected_membership_bits(old, &[index], &mut present, self.cancellation)?;
+        }
+        let new = if covered == (present[0] != 0) {
+            Some(old)
         } else {
-            MembershipOperation::Difference
+            let operation = if covered {
+                MembershipOperation::Union
+            } else {
+                MembershipOperation::Difference
+            };
+            store.combine_memberships(old, member_id, member_words, operation)?
         };
-        let new = store.combine_memberships(old, member_id, member_words, operation)?;
-        self.cached = Some(CachedMembership { old, covered, new });
+        *slot = Some(CachedMembership { old, covered, new });
         Ok(new)
     }
 

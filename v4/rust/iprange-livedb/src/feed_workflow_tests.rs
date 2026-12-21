@@ -205,3 +205,178 @@ fn exact_feed_workflows_lookup_each_name_once() {
 
     writer.close().unwrap();
 }
+
+#[test]
+fn unchanged_fragmented_feed_skips_combinations_and_reference_spills() {
+    let files = TestPair::new();
+    let cancellation = CancellationToken::new();
+    create_live(
+        &files.main,
+        AddressFamily::Ipv4,
+        ValueKind::Membership,
+        crate::contract::StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        1,
+        &cancellation,
+        true,
+    )
+    .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
+    let range = |a, b| AddressRange {
+        from: Ipv4Key(a),
+        to: Ipv4Key(b),
+    };
+    // Eight independent bits generate more distinct values than the cache has
+    // slots per coverage state. Repetition must preserve every colliding ID.
+    for bit in 0..8 {
+        let name = FeedName::new(&format!("bit{bit}")).unwrap();
+        let mut tx = writer.begin_create_feed(name, &cancellation).unwrap();
+        let ranges = (1..512)
+            .filter(|i| i & (1 << bit) != 0)
+            .map(|i| range(i, i))
+            .collect::<Vec<_>>();
+        tx.add_ranges_v4_slice(&ranges).unwrap();
+        let FinishedWorkflow::Changed(prepared) = tx.finish_input().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            prepared.commit().unwrap().durability,
+            CommitDurability::Committed
+        );
+    }
+    let name = FeedName::new("bit0").unwrap();
+    let ranges = (1..512).step_by(2).map(|i| range(i, i)).collect::<Vec<_>>();
+    let mut tx = writer.begin_replace_feed(name, &cancellation).unwrap();
+    tx.add_ranges_v4_slice(&ranges).unwrap();
+    let (result, work) = crate::work::measure(|| tx.finish_input());
+    assert!(matches!(result.unwrap(), FinishedWorkflow::NoChange(_)));
+    assert_eq!(work.membership_combinations, 0);
+    assert_eq!(work.membership_delta_spills, 0);
+    writer.close().unwrap();
+}
+
+#[test]
+fn feed_prefix_and_split_preserve_canonical_run_references() {
+    let files = TestPair::new();
+    let cancellation = CancellationToken::new();
+    create_live(
+        &files.main,
+        AddressFamily::Ipv4,
+        ValueKind::Membership,
+        crate::contract::StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        1,
+        &cancellation,
+        true,
+    )
+    .unwrap();
+    let name = FeedName::new("one").unwrap();
+    let range = |a, b| AddressRange {
+        from: Ipv4Key(a),
+        to: Ipv4Key(b),
+    };
+    let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
+    let mut first = writer.begin_create_feed(name, &cancellation).unwrap();
+    first.add_ranges_v4_slice(&[range(5, 15)]).unwrap();
+    let FinishedWorkflow::Changed(prepared) = first.finish_input().unwrap() else {
+        panic!()
+    };
+    prepared.commit().unwrap();
+    for ranges in [
+        vec![range(0, 15)],
+        vec![range(0, 3), range(8, 15)],
+        vec![range(0, 15)],
+        vec![],
+    ] {
+        let mut tx = writer.begin_replace_feed(name, &cancellation).unwrap();
+        tx.add_ranges_v4_slice(&ranges).unwrap();
+        let FinishedWorkflow::Changed(prepared) = tx.finish_input().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            prepared.commit().unwrap().durability,
+            CommitDurability::Committed
+        );
+        let mut reader = crate::LiveReader::open(&files.main, &cancellation).unwrap();
+        {
+            use crate::RangeSource;
+            let mut source = reader.named_feed_source_v4("one").unwrap();
+            let mut actual = vec![];
+            while let Some(batch) = source.next_batch().unwrap() {
+                actual.extend_from_slice(batch)
+            }
+            assert_eq!(actual, ranges);
+        }
+        reader.close().unwrap();
+        validate_live_pair(&files);
+    }
+    writer.close().unwrap();
+}
+
+fn validate_live_pair(files: &TestPair) {
+    let cancellation = CancellationToken::new();
+    use crate::validation::{validate, ValidationBudget, ValidationFinding, ValidationMode};
+    let result = validate(
+        &files.main,
+        ValidationMode::LiveCurrent,
+        &ValidationBudget::heap_only(1024 * 1024, 4),
+        &cancellation,
+        &mut |finding: &ValidationFinding| panic!("{finding:?}"),
+    )
+    .unwrap();
+    assert!(result.valid);
+}
+
+#[test]
+fn populated_ipv6_feed_splits_and_rejoins_across_the_full_space() {
+    use crate::{Ipv6Key, RangeSource};
+    let files = TestPair::new();
+    let cancel = CancellationToken::new();
+    create_live(
+        &files.main,
+        AddressFamily::Ipv6,
+        ValueKind::Membership,
+        crate::contract::StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        1,
+        &cancel,
+        true,
+    )
+    .unwrap();
+    let name = FeedName::new("v6").unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &cancel).unwrap();
+    let full = [AddressRange {
+        from: Ipv6Key::MIN,
+        to: Ipv6Key::MAX,
+    }];
+    let ends = [Ipv6Key::MIN, Ipv6Key::MAX].map(|ip| AddressRange { from: ip, to: ip });
+    let mut create = writer.begin_create_feed(name, &cancel).unwrap();
+    create.add_ranges_v6_slice(&full).unwrap();
+    let FinishedWorkflow::Changed(prepared) = create.finish_input().unwrap() else {
+        panic!()
+    };
+    prepared.commit().unwrap();
+    for ranges in [ends.as_slice(), full.as_slice()] {
+        let mut tx = writer.begin_replace_feed(name, &cancel).unwrap();
+        tx.add_ranges_v6_slice(ranges).unwrap();
+        let FinishedWorkflow::Changed(prepared) = tx.finish_input().unwrap() else {
+            panic!()
+        };
+        assert_eq!(
+            prepared.commit().unwrap().durability,
+            CommitDurability::Committed
+        );
+        validate_live_pair(&files);
+        let mut reader = crate::LiveReader::open(&files.main, &cancel).unwrap();
+        {
+            let mut source = reader.named_feed_source_v6("v6").unwrap();
+            let mut actual = vec![];
+            while let Some(batch) = source.next_batch().unwrap() {
+                actual.extend_from_slice(batch)
+            }
+            assert_eq!(actual, ranges);
+        }
+        reader.close().unwrap();
+    }
+    writer.close().unwrap();
+}

@@ -56,6 +56,8 @@ pub(crate) struct Draft {
     pub(crate) meta: MetaV4,
     private_head: u32,
     dirty_head: u32,
+    private_bitmap: std::cell::Cell<[u32; crate::bitmap_page::MAX_LEVEL as usize + 1]>,
+    checked_retirement: std::cell::Cell<[u32; crate::contract::MAX_TREE_LEVEL as usize + 1]>,
     allocator_retired: RetiredPages,
     private_pages: u64,
     growth_pages: u64,
@@ -93,6 +95,8 @@ impl Draft {
             meta,
             private_head: 0,
             dirty_head: 0,
+            private_bitmap: Default::default(),
+            checked_retirement: Default::default(),
             allocator_retired: RetiredPages::new(),
             private_pages: 0,
             growth_pages: 0,
@@ -164,6 +168,7 @@ impl Draft {
 pub(crate) struct DraftStore<'a> {
     mapping: &'a mut Mapping,
     committed_page_count: u64,
+    trimming_limit: Option<u64>,
     budget: PageBudget,
     draft: &'a mut Draft,
 }
@@ -178,6 +183,7 @@ impl<'a> DraftStore<'a> {
         Self {
             mapping,
             committed_page_count,
+            trimming_limit: None,
             budget,
             draft,
         }
@@ -320,7 +326,26 @@ impl<'a> DraftStore<'a> {
         self.release_private_pages(checkpoint)?;
         self.finish_bitmap_shape(checkpoint)?;
         checkpoint()?;
-        self.seal_private_pages(checkpoint)
+        let limit = self.trim_free_tail(checkpoint)?;
+        // The dirty chain can still pass through discarded suffix pages.
+        self.seal_private_pages(checkpoint)?;
+        self.draft.meta.page_count = limit;
+        Ok(())
+    }
+
+    pub(crate) fn recycle<F: FnMut() -> Result<()>>(
+        &mut self,
+        bound: u64,
+        checkpoint: &mut F,
+    ) -> Result<()> {
+        if let Some(selection) =
+            self.select_reclamation(Some(bound), u64::MAX, u64::MAX, checkpoint)?
+        {
+            self.apply_reclamation(selection, checkpoint)?;
+            // Maintenance alone must never publish an otherwise empty draft.
+            self.draft.changed = false;
+        }
+        Ok(())
     }
 
     pub(crate) fn select_reclamation<F>(
@@ -404,13 +429,7 @@ impl<'a> DraftStore<'a> {
             let page = self.pop_private()?;
             let mut root = self.draft.meta.free_bitmap_root;
             let mut retired = RetiredPages::new();
-            free_bitmap::set_free(
-                self,
-                &mut root,
-                self.draft.meta.page_count,
-                page,
-                &mut retired,
-            )?;
+            free_bitmap::set_free(self, &mut root, self.bitmap_limit(), page, &mut retired)?;
             self.draft.meta.free_bitmap_root = root;
             self.draft.allocator_retired.extend(retired.as_slice())?;
             self.drain_allocator_retired()?;
@@ -422,23 +441,72 @@ impl<'a> DraftStore<'a> {
     where
         F: FnMut() -> Result<()>,
     {
-        loop {
+        checkpoint()?;
+        let mut root = self.draft.meta.free_bitmap_root;
+        free_bitmap::ensure_level(self, &mut root, self.draft.meta.page_count)?;
+        self.draft.meta.free_bitmap_root = root;
+        Ok(())
+    }
+
+    // Keep the entire dirty chain mapped while the bitmap loses levels.
+    fn bitmap_limit(&self) -> u64 {
+        self.trimming_limit.unwrap_or(self.draft.meta.page_count)
+    }
+
+    fn trim_free_tail<F: FnMut() -> Result<()>>(&mut self, checkpoint: &mut F) -> Result<u64> {
+        let initial = self.draft.meta.page_count;
+        let mut limit = initial;
+        while limit > 2 {
             checkpoint()?;
-            self.replenish_reserve()?;
             let mut root = self.draft.meta.free_bitmap_root;
-            let limit = self.draft.meta.page_count;
-            free_bitmap::ensure_level(self, &mut root, limit)?;
-            self.draft.meta.free_bitmap_root = root;
-            if self
+            let mut retired = RetiredPages::new();
+            if let Some(slot) = self
                 .draft
                 .meta
                 .allocator_reserve
-                .iter()
-                .all(|&page| page != 0)
+                .iter_mut()
+                .find(|p| u64::from(**p) == limit - 1)
             {
-                return Ok(());
+                *slot = 0;
+            } else if free_bitmap::tail_free(self, root, limit)? {
+                free_bitmap::take_tail(self, &mut root, limit, &mut retired)?;
+            } else {
+                break;
+            }
+            // Drain COW retirements before reducing the bitmap height. A path
+            // copy can itself need a new tail page, in which case the removed
+            // suffix is now an interior hole.
+            self.draft.meta.free_bitmap_root = root;
+            self.draft.allocator_retired.extend(retired.as_slice())?;
+            self.release_private_pages(checkpoint)?;
+            if self.draft.meta.page_count > initial {
+                for page in limit - 1..initial {
+                    self.free_one(page as u32)?;
+                }
+                self.release_private_pages(checkpoint)?;
+                self.finish_bitmap_shape(checkpoint)?;
+                return Ok(self.draft.meta.page_count);
+            }
+            root = self.draft.meta.free_bitmap_root;
+            let mut retired = RetiredPages::new();
+            free_bitmap::lower_root(self, &mut root, limit, &mut retired)?;
+            self.draft.meta.free_bitmap_root = root;
+            limit -= 1;
+            self.trimming_limit = Some(limit);
+            self.draft.allocator_retired.extend(retired.as_slice())?;
+            if !self.draft.allocator_retired.as_slice().is_empty() || self.draft.private_head != 0 {
+                self.release_private_pages(checkpoint)?;
+                if self.draft.meta.page_count > initial {
+                    for page in limit..initial {
+                        self.free_one(page as u32)?;
+                    }
+                    self.release_private_pages(checkpoint)?;
+                    self.finish_bitmap_shape(checkpoint)?;
+                    return Ok(self.draft.meta.page_count);
+                }
             }
         }
+        Ok(limit)
     }
 
     fn retire_one(&mut self, page_number: u32) -> Result<()> {
@@ -478,7 +546,31 @@ impl<'a> DraftStore<'a> {
             checkpoint()?;
             let page = u32::try_from(page)
                 .map_err(|_| Error::Corrupt("reclaimed page exceeds page-number space"))?;
-            self.free_one(page)?;
+            if self.draft.base.roots().contains(&page)
+                || self.draft.base.allocator_reserve.contains(&page)
+                || self.draft.meta.roots().contains(&page)
+                || self.draft.meta.allocator_reserve.contains(&page)
+            {
+                return Err(Error::Corrupt("retired page is still protected"));
+            }
+            // Use one safe page for the bitmap itself when no scratch
+            // destination exists. Keep the remaining holes available to data.
+            if self.draft.private_head == 0
+                && self.draft.meta.allocator_reserve == [0; 4]
+                && self.draft.meta.free_bitmap_root == self.draft.base.free_bitmap_root
+            {
+                if free_bitmap::is_free(
+                    self,
+                    self.draft.meta.free_bitmap_root,
+                    self.draft.base.page_count,
+                    page,
+                )? {
+                    return Err(Error::Corrupt("retired page is already free"));
+                }
+                self.draft.meta.allocator_reserve[0] = page;
+            } else {
+                self.free_one(page)?;
+            }
             crate::work::page_reclaimed(1);
         }
 
@@ -526,12 +618,7 @@ impl<'a> DraftStore<'a> {
             let page = if self.draft.private_head != 0 {
                 self.pop_private()?
             } else {
-                let page = self.allocate_tail()?;
-                self.update_page(page, |page| {
-                    page.fill(0);
-                    Ok(())
-                })?;
-                page
+                break;
             };
             self.draft.meta.allocator_reserve[index] = page;
         }
@@ -576,6 +663,7 @@ impl<'a> DraftStore<'a> {
         }
         self.ensure_tail_capacity()?;
         let page_number = self.draft.meta.page_count as u32;
+        self.trimming_limit = None;
         self.draft.meta.page_count += 1;
         self.draft.growth_pages += 1;
         self.claim_new_tail(page_number)?;

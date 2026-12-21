@@ -85,7 +85,10 @@ fn direct_drafts_publish_readable_cow_generations() {
     assert!(draft.changed());
     assert_eq!(draft.meta.txn_id, 2);
     assert!(draft.meta.range_record_count < 2_000);
-    assert!(draft.meta.allocator_reserve.iter().all(|&page| page != 0));
+    assert!(!draft
+        .meta
+        .allocator_reserve
+        .contains(&((draft.meta.page_count - 1) as u32)));
     publish(&mut test.mapping, draft.meta, 0);
 
     let reader = ImmutableReader::open(&test.path).unwrap();
@@ -392,4 +395,158 @@ fn direct_page_update_rejects_a_committed_page_before_mutation() {
         store.inspect_page(root, |page| Ok(page.byte(100))).unwrap(),
         before
     );
+}
+
+#[test]
+fn recycling_crosses_bitmap_height_boundary() {
+    let mut test = TestFile::new();
+    let mut base = empty_direct_meta(1);
+    base.page_count = crate::bitmap_page::coverage(0).unwrap();
+    test.mapping
+        .resize(base.page_count * PAGE_SIZE as u64)
+        .unwrap();
+    let mut draft = Draft::new(base, [3; 16]).unwrap();
+    let budget = PageBudget {
+        max_heap_bytes: 0,
+        max_private_pages: 32,
+        max_growth_pages: 32,
+    };
+    let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut draft);
+    store.free_one(18).unwrap();
+    store.free_one(12).unwrap();
+    assert_eq!(store.allocate().unwrap(), 12);
+    assert_eq!(store.allocate().unwrap(), 18);
+}
+
+#[test]
+fn bitmap_birth_alone_cannot_authorize_in_place_changes() {
+    let mut test = TestFile::new();
+    test.mapping.resize((10 * PAGE_SIZE) as u64).unwrap();
+    let mut base = empty_direct_meta(1);
+    base.page_count = 10;
+    let budget = PageBudget {
+        max_heap_bytes: 0,
+        max_private_pages: 100,
+        max_growth_pages: 100,
+    };
+    let mut first = Draft::new(base, [3; 16]).unwrap();
+    let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut first);
+    store.free_one(9).unwrap();
+    store.seal_private_pages(&mut || Ok(())).unwrap();
+    let root = first.meta.free_bitmap_root;
+    let count = first.meta.page_count;
+    let mut next = Draft::new(first.meta, [4; 16]).unwrap();
+    test.mapping
+        .page_mut(root, count)
+        .unwrap()
+        .put_u64(crate::page_header::BORN_TXN, next.meta.txn_id)
+        .unwrap();
+    let mut store = DraftStore::new(&mut test.mapping, count, budget, &mut next);
+    assert!(matches!(
+        free_bitmap::tail_free(&store, root, 10),
+        Err(Error::Corrupt(_))
+    ));
+    assert!(matches!(store.allocate(), Err(Error::Corrupt(_))));
+    assert_eq!(
+        crate::bitmap_page::leaf_word(test.mapping.page(root, count).unwrap(), 0).unwrap(),
+        1 << 9
+    );
+}
+
+#[test]
+fn recycling_rejects_damaged_retirement_before_using_scratch() {
+    let mut test = TestFile::new();
+    test.mapping.resize((10 * PAGE_SIZE) as u64).unwrap();
+    let mut base = empty_direct_meta(1);
+    base.page_count = 10;
+    base.range_root = 5;
+    let budget = PageBudget {
+        max_heap_bytes: 0,
+        max_private_pages: 100,
+        max_growth_pages: 100,
+    };
+    let mut first = Draft::new(base, [3; 16]).unwrap();
+    let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut first);
+    store.retire_one(9).unwrap();
+    store.seal_private_pages(&mut || Ok(())).unwrap();
+    let root = first.meta.retirement_root;
+    let count = first.meta.page_count;
+    let offset = PAGE_SIZE - crate::retirement::CELL_SIZE + 8;
+    assert_eq!(u32_le(test.mapping.page(root, count).unwrap(), offset), 9);
+    test.mapping
+        .page_mut(root, count)
+        .unwrap()
+        .put_u32(offset, 5)
+        .unwrap();
+    for reseal in [false, true] {
+        if reseal {
+            crate::page_checksum::seal_mapped(&mut test.mapping.page_mut(root, count).unwrap())
+                .unwrap();
+        }
+        let mut next = Draft::new(first.meta, [4; 16]).unwrap();
+        let mut store = DraftStore::new(&mut test.mapping, count, budget, &mut next);
+        assert!(matches!(
+            store.recycle(3, &mut || Ok(())),
+            Err(Error::Corrupt(_))
+        ));
+        assert_eq!(next.private_pages, 0);
+    }
+}
+
+#[test]
+fn trimming_across_bitmap_height_keeps_low_holes() {
+    let mut test = TestFile::new();
+    let boundary = crate::bitmap_page::coverage(0).unwrap();
+    let mut base = empty_direct_meta(1);
+    base.page_count = boundary + 1;
+    test.mapping
+        .resize(base.page_count * PAGE_SIZE as u64)
+        .unwrap();
+    base.allocator_reserve = [3, 4, 5, 6];
+    let budget = PageBudget {
+        max_heap_bytes: 0,
+        max_private_pages: 100,
+        max_growth_pages: 100,
+    };
+    let mut first = Draft::new(base, [3; 16]).unwrap();
+    let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut first);
+    store.free_one(8).unwrap();
+    store.free_one(boundary as u32).unwrap();
+    store.draft.changed = true;
+    store.prepare().unwrap();
+    assert_eq!(first.meta.page_count, boundary);
+    let mut next = Draft::new(first.meta, [4; 16]).unwrap();
+    let mut store = DraftStore::new(&mut test.mapping, boundary, budget, &mut next);
+    assert_eq!(store.allocate().unwrap(), 8);
+}
+
+#[test]
+fn replacement_keeps_base_root_and_copied_bitmap_leaf_protected() {
+    for protected in [8, 3, 4] {
+        let mut test = TestFile::new();
+        let mut base = empty_direct_meta(1);
+        base.page_count = crate::bitmap_page::coverage(0).unwrap() + 1;
+        test.mapping
+            .resize(base.page_count * PAGE_SIZE as u64)
+            .unwrap();
+        base.allocator_reserve = [3, 4, 5, 6];
+        base.range_root = 8;
+        let budget = PageBudget {
+            max_heap_bytes: 0,
+            max_private_pages: 100,
+            max_growth_pages: 100,
+        };
+        let mut first = Draft::new(base, [3; 16]).unwrap();
+        let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut first);
+        store.free_one(protected).unwrap();
+        store.seal_private_pages(&mut || Ok(())).unwrap();
+        let mut next = Draft::new(first.meta, [4; 16]).unwrap();
+        next.begin_range_workflow().unwrap();
+        let mut store =
+            DraftStore::new(&mut test.mapping, first.meta.page_count, budget, &mut next);
+        assert!(
+            matches!(store.allocate(), Err(Error::Corrupt(_))),
+            "protected page {protected}"
+        );
+    }
 }

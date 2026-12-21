@@ -289,7 +289,11 @@ readers and one writer through a strict external reader table. Retired pages
 remain protected until no registered reader can observe them, then flow into a
 persistent hierarchical free-page bitmap.
 
-Ordinary commit always retires replaced committed pages. Explicit bounded
+Ordinary drafts recycle whole reader-safe groups using a brief gated scan
+before editing. New registrations cannot pin a generation older than the
+base. Replaced pages remain retired until a later draft. A free suffix is
+trimmed only after durable publication. Readers accept the preceding longer
+header solely as generation evidence under the binary format rules. Explicit bounded
 `Reclaim` holds the operation gate from its stable reader-table scan through
 publication and moves only complete reader-safe transaction groups into the
 free bitmap. Later allocation takes the lowest eligible free page before tail
@@ -603,3 +607,55 @@ combinations enter compact final output. Metadata and mapping publish together
 through the existing immutable publication/cleanup protocol. Build budget/results
 alias existing immutable-feed contracts, including the three-handle minimum,
 exact Cardinality129 accounting and explicit uncertain-publication outcomes.
+
+### Membership algebra scan and output cache
+
+One boundary event per input is sufficient. Replace the minimum with
+that input's successor and restore heap order downward, removing the
+input on exhaustion. Process equal boundaries in the existing numeric,
+source and event order. Small input sets retain linear selection.
+
+The decoder retains the last token. Sources with at most one distinct
+membership need no additional decode cache. The preserve-feeds output
+can reuse those budget shares for exact sequences up to 262144 entries
+and 2097152 positions. Flat output needs no sequence cache. Probe at
+most 2048 slots before falling back to ordinary interning. Always verify
+the sequence on a hit. Cache capacity must fit the remaining caller budget.
+
+### Private tree construction (decision 63A)
+
+The Rust private_build API accepts ordered disjoint IPv4 ranges for a
+single immutable feed or a live direct map. MembershipAlgebra can build
+a private live union preserving feed names. These operations require an
+exclusive unpublished tree. They never replace a destination. The caller
+must prevent concurrent access, discard the entire tree on failure and
+make its directory entries durable before exposing it.
+
+Reuse mapped output construction and its final mapping flush and file
+sync. Build each live reader table once with empty slots, a fresh identity,
+the finished database ID and the ready state. No intermediate generation
+is visible. The file format and ordinary live creation, commit and recovery
+contracts remain unchanged.
+
+### Private union memory
+
+During a Linux private union, the SDK periodically asks the kernel to
+release resident input pages while retaining each reader and its mapping.
+It releases complete 16 MiB output chunks during construction and again
+as checksums are sealed. Dictionary lookups can reload previously released
+pages. Every 65536 emitted ranges, the builder also advises the kernel
+to release up to two older chunks, moving forward and restarting at the
+beginning once it reaches the previous completed boundary. This bounds
+the extra work to 32 MiB of advice per checkpoint. Any page remains
+accessible through the shared file mapping. The hint is best effort. It imposes no hard RSS limit and does
+not force the kernel to drop its file cache. It never replaces the final
+mapping flush or file sync. Other platforms and public online workflows
+use their existing behavior.
+
+Fresh Linux private unions count references for the lowest dense membership
+IDs in a table of 64-bit counters. Charge up to one eighth of the available
+cache allowance, capped at 2 MiB, after reserving required scan storage.
+Higher IDs and budgets too small for a counter use the normal reference
+batch. Write deferred counts when visiting the ID leaves to seal checksums.
+Reject unresolved counts before publication. This avoids repeatedly loading
+scattered dictionary pages and adds no flush or change to the file format.

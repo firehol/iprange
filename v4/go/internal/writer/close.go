@@ -110,6 +110,11 @@ func (c *Core) trimTo(committedBytes uint64) (uint64, error) {
 		return 0, corrupt("main file is shorter than its committed generation")
 	}
 	if length > committedBytes {
+		if committedBytes < c.base.CommittedBytes {
+			if err := c.m.SyncFile(); err != nil {
+				return 0, err
+			}
+		}
 		c.unprovedTailEnd = &length
 		if err := c.m.Shrink(committedBytes); err != nil {
 			return 0, err

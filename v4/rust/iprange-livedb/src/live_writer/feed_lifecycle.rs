@@ -23,7 +23,7 @@ impl LiveWriter {
         cancellation: &CancellationToken,
     ) -> Result<PreparedState> {
         let feed = self.require_existing_feed(name, cancellation)?;
-        self.start_feed_workflow_draft()?;
+        self.start_feed_workflow_draft(cancellation)?;
         let token = cancellation.clone();
         self.mutate(|store| {
             store.delete_current_feed_membership_cancellable(feed, &mut || token.check())?;
@@ -54,7 +54,7 @@ impl LiveWriter {
             return Err(Error::NameExists);
         }
         cancellation.check()?;
-        self.start_feed_workflow_draft()?;
+        self.start_feed_workflow_draft(cancellation)?;
         let token = cancellation.clone();
         self.mutate(|store| {
             token.check()?;

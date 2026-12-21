@@ -122,8 +122,9 @@ fn adjacent_transaction_uses_parity() {
 
 #[test]
 fn commit_resolution_uses_both_exact_meta_identities() {
-    let old = empty_direct_meta(1);
+    let mut old = empty_direct_meta(1);
     let mut current = old;
+    old.page_count = 5;
     current.txn_id = 2;
     current.commit_nonce = [3; 16];
     let bytes = image(current, old);
@@ -493,4 +494,17 @@ fn metadata_bootstrap_enforces_zlib_worst_case_bound() {
     let mut boundary = image(meta, meta);
     boundary.resize(3 * PAGE_SIZE, 0);
     assert!(open(&boundary, OpenMode::ImmutableReader).is_ok());
+}
+
+#[test]
+fn live_shrink_requires_a_proven_successor() {
+    let mut old = empty_direct_meta(2);
+    old.page_count = 5;
+    let new = empty_direct_meta(3);
+    let bytes = image(old, new);
+    assert_eq!(open(&bytes, OpenMode::Writer).unwrap().meta.txn_id, 3);
+    assert!(open(&image(new, old), OpenMode::Writer).is_err());
+    assert!(open(&image(old, empty_direct_meta(1)), OpenMode::Writer).is_err());
+    old.range_root = 5;
+    assert!(open(&image(old, new), OpenMode::Writer).is_err());
 }

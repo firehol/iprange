@@ -37,7 +37,7 @@ pub struct ReplaceFeed<'a> {
 pub(crate) struct ExactFeedState {
     cancellation: CancellationToken,
     workflow: WorkflowKind,
-    create: bool,
+    existing_index: Option<u32>,
     empty_map_create: bool,
     member: MembershipHandle,
     input_records: u64,
@@ -89,7 +89,7 @@ impl LiveWriter {
         let max_heap_bytes = self.core.max_heap_bytes();
         let existing = self.check_feed_precondition(name, create, cancellation)?;
         let empty_map_create = create && self.core.base_info().range_record_count == 0;
-        self.start_feed_workflow_draft()?;
+        self.start_feed_workflow_draft(cancellation)?;
         let member = self.mutate(|store| {
             let member = setup_feed(store, name, existing, create, cancellation)?;
             if empty_map_create {
@@ -104,7 +104,7 @@ impl LiveWriter {
             } else {
                 WorkflowKind::ReplaceFeed
             },
-            create,
+            existing_index: existing.map(|feed| feed.index),
             empty_map_create,
             member,
             input_records: 0,
@@ -132,8 +132,12 @@ impl LiveWriter {
         Ok(existing)
     }
 
-    pub(super) fn start_feed_workflow_draft(&mut self) -> Result<()> {
-        self.core.begin_membership_workflow()
+    pub(super) fn start_feed_workflow_draft(
+        &mut self,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        self.core.begin_membership_workflow()?;
+        self.recycle(cancellation)
     }
 
     pub(super) fn require_feed_workflow_ready(&self) -> Result<()> {
@@ -280,8 +284,8 @@ impl ExactFeedState {
             FeedCoverageState::V4(state) => store.finish_feed_coverage(state),
             FeedCoverageState::V6(state) => store.finish_feed_coverage(state),
         })?;
-        let merged =
-            writer.mutate(|store| store.merge_feed(self.member, self.create, &cancellation))?;
+        let merged = writer
+            .mutate(|store| store.merge_feed(self.member, self.existing_index, &cancellation))?;
         writer.mutate(|store| store.finalize_membership_workflow(&cancellation))?;
         let report = self.prepare_report(merged)?;
         complete_workflow(writer, report, cancellation, |edit, cancellation| {

@@ -65,6 +65,7 @@ mod page_checksum;
 mod page_header;
 mod page_io;
 mod path;
+pub mod private_build;
 mod process_identity;
 pub mod publication;
 mod random;

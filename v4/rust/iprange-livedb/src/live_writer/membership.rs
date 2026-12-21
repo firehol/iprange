@@ -112,6 +112,7 @@ impl LiveWriter {
         }
         let database_id = self.core.base_info().database_id;
         let operation_nonce = self.core.begin_transaction()?;
+        self.recycle(cancellation)?;
         Ok(MembershipState {
             database_id,
             operation_nonce,
@@ -136,6 +137,7 @@ impl LiveWriter {
         let database_id = self.core.base_info().database_id;
         let max_heap_bytes = self.core.max_heap_bytes();
         let operation_nonce = self.core.begin_transaction()?;
+        self.recycle(cancellation)?;
         Ok(MembershipState {
             database_id,
             operation_nonce,

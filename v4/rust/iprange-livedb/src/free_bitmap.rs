@@ -3,7 +3,9 @@
 #[path = "free_bitmap/mutation.rs"]
 mod mutation;
 
-pub(crate) use mutation::{ensure_level, set_free, take_lowest};
+pub(crate) use mutation::{
+    ensure_level, is_free, lower_root, set_free, tail_free, take_lowest, take_tail,
+};
 
 use crate::bitmap_page::{self, Kind};
 use crate::error::{Error, Result};
@@ -14,6 +16,7 @@ use crate::page_io::PageEdit;
 use bitmap_page::{Header, BRANCH_CHILDREN};
 
 pub(crate) trait BitmapStore: Store {
+    fn require_private_bitmap(&self, number: u32, level: u16) -> Result<()>;
     fn allocate_bitmap_page(&mut self) -> Result<u32>;
     fn allocation_forbidden(&self, page_number: u32) -> bool;
 }

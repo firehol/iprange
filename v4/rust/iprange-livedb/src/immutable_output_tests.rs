@@ -600,3 +600,43 @@ fn validate_clean(path: &Path) {
     .unwrap();
     assert!(result.valid, "{:?}", result.progress);
 }
+
+#[test]
+fn private_counts_and_batched_overflow_share_a_leaf() {
+    for budget in [0, 64, 128] {
+        let path = TestPath::new("deferred-counts");
+        let mut output = builder(&path.0, membership_spec(2), generous_budget());
+        let mut heap = crate::heap::Heap::new(budget);
+        assert_eq!(
+            output.defer_union_counts(&mut heap, budget).unwrap(),
+            budget / 8
+        );
+        output.push_feed(FeedName::new("a").unwrap(), 0).unwrap();
+        output.push_feed(FeedName::new("b").unwrap(), 1).unwrap();
+        let a = output.intern_membership_value(&Words(vec![1])).unwrap();
+        let b = output.intern_membership_value(&Words(vec![2])).unwrap();
+        for (i, id) in [a, b, a, b, a].into_iter().enumerate() {
+            let key = Ipv4Key(i as u32);
+            output.push_interned_membership_v4(key, key, id).unwrap();
+        }
+        let (finished, work) = crate::work::measure(|| output.finish_owned().unwrap());
+        assert_eq!(work.membership_lookups, 2 - budget / 64);
+        drop(finished);
+        validate_clean(&path.0);
+    }
+}
+
+#[test]
+fn private_union_revisits_only_bounded_completed_chunks() {
+    let mut cursor = 0;
+    assert_eq!(revisit_pages(0, &mut cursor), None);
+    let chunk = CHUNK_PAGES;
+    assert_eq!(revisit_pages(chunk, &mut cursor), Some((0, chunk)));
+    assert_eq!(cursor, 0);
+    for (completed, start, length) in [(3, 0, 2), (4, 2, 2), (5, 0, 2), (5, 2, 2), (5, 4, 1)] {
+        assert_eq!(
+            revisit_pages(completed * chunk, &mut cursor),
+            Some((start * chunk, length * chunk))
+        );
+    }
+}

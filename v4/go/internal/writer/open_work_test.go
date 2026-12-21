@@ -25,8 +25,8 @@ func expectCounters(t *testing.T, want work.Snapshot) {
 }
 
 // TestOpenTailedFileWork pins the exact work of a tail-trimming open: one
-// remap to the committed extent (OpenWriter) plus one shrink remap and one
-// stable-storage sync (TrimCommittedTail).
+// remap to the committed extent (OpenWriter) plus one shrink remap and two
+// stable-storage syncs (TrimCommittedTail).
 func TestOpenTailedFileWork(t *testing.T) {
 	path := copyFixture(t, "direct-ipv4.iprdb", "tailwork.iprdb")
 	committed := fileSize(t, path)
@@ -41,7 +41,7 @@ func TestOpenTailedFileWork(t *testing.T) {
 	c.Close()
 	// Four mapping-layer page fetches during the tail-trimming open:
 	// the committed meta/root pages and the tail/meta re-reads.
-	expectCounters(t, work.Snapshot{MappingRemaps: 2, FileSyncs: 1, PagesVisited: 4})
+	expectCounters(t, work.Snapshot{MappingRemaps: 2, FileSyncs: 2, PagesVisited: 4})
 }
 
 // TestOpenNoTailWork pins the no-tail open: exactly one remap (bootstrap

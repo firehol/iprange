@@ -15,7 +15,11 @@ pub(super) struct ScanReport {
 }
 
 pub(super) trait SegmentSink<K: IpKey> {
-    fn enable_cache(&mut self, _heap: &mut Heap, _max_bytes: u64) -> Result<()> {
+    fn streaming_union(&self) -> bool {
+        false
+    }
+
+    fn enable_cache(&mut self, _heap: &mut Heap, _max_bytes: u64, _shares: usize) -> Result<()> {
         Ok(())
     }
 
@@ -157,15 +161,23 @@ pub(super) fn run<K: IpKey, S: SegmentSink<K>>(
     let (mut states, mut events) = initialize_sources(algebra, source_count, heap, cancellation)?;
     let mut global = GlobalState::new(algebra.state().names().len(), heap)?;
     let cache_share = heap.remaining() / (states.len() as u64 + 1);
+    let mut shares = 1;
     for state in &mut states {
-        state.ranges.enable_cache(heap, cache_share)?;
+        // The decoder already holds its last token. A singleton never needs a second.
+        if state.input.reader.membership_entry_count() <= 1 {
+            shares += 1;
+        } else {
+            state.ranges.enable_cache(heap, cache_share)?;
+        }
     }
-    sink.enable_cache(heap, cache_share)?;
+    sink.enable_cache(heap, cache_share * shares as u64, shares)?;
 
     let mut report = ScanReport::default();
     let mut position = None;
     let mut event_work = 0u16;
-    while let Some(event) = events.pop() {
+    let streaming = sink.streaming_union();
+    let mut boundaries = 0u32;
+    while let Some(event) = events.peek() {
         checkpoint_event(&mut event_work, cancellation)?;
         emit_before(position, event.at, &global, sink, &mut report, cancellation)?;
         let at = event.at;
@@ -178,10 +190,27 @@ pub(super) fn run<K: IpKey, S: SegmentSink<K>>(
             cancellation,
         )?;
         position = Some(at);
+        // Keep the cursors pinned. Only the resident file pages are expendable.
+        if streaming {
+            boundaries += 1;
+            if boundaries == 1 << 20 {
+                boundaries = 0;
+                release_inputs(&states);
+            }
+        }
     }
     emit_terminal(position, &states, &global, sink, &mut report, cancellation)?;
     finish_sources(&mut states, &mut report, cancellation)?;
+    if streaming {
+        release_inputs(&states);
+    }
     Ok(report)
+}
+
+fn release_inputs<K>(states: &[SourceState<'_, K>]) {
+    for state in states {
+        state.input.reader.release_resident_pages();
+    }
 }
 
 fn initialize_sources<'a, K: IpKey>(
@@ -250,11 +279,8 @@ fn apply_boundary<K: IpKey>(
 ) -> Result<()> {
     let at = first.at;
     apply_event(first, states, events, global, cancellation)?;
-    while events.peek().is_some_and(|next| next.at == at) {
+    while let Some(same) = events.peek().filter(|next| next.at == at) {
         checkpoint_event(event_work, cancellation)?;
-        let same = events
-            .pop()
-            .ok_or_else(|| Error::Corrupt("membership algebra event disappeared"))?;
         apply_event(same, states, events, global, cancellation)?;
     }
     Ok(())
@@ -347,7 +373,7 @@ fn apply_event<K: IpKey>(
         .range
         .as_ref()
         .ok_or_else(|| Error::Corrupt("membership algebra event has no range"))?;
-    match event.kind {
+    let successor = match event.kind {
         EventKind::Start => {
             if state.active || range.from != event.at {
                 return Err(Error::Corrupt("membership algebra start event disagrees"));
@@ -358,13 +384,11 @@ fn apply_event<K: IpKey>(
                 cancellation,
             )?;
             state.active = true;
-            if let Some(at) = range.to.checked_next() {
-                events.push(Event {
-                    at,
-                    source: event.source,
-                    kind: EventKind::End,
-                });
-            }
+            range.to.checked_next().map(|at| Event {
+                at,
+                source: event.source,
+                kind: EventKind::End,
+            })
         }
         EventKind::End => {
             if !state.active || range.to.checked_next() != Some(event.at) {
@@ -378,15 +402,14 @@ fn apply_event<K: IpKey>(
             state.active = false;
             state.range = None;
             load_next(state, cancellation)?;
-            if let Some(range) = &state.range {
-                events.push(Event {
-                    at: range.from,
-                    source: event.source,
-                    kind: EventKind::Start,
-                });
-            }
+            state.range.as_ref().map(|range| Event {
+                at: range.from,
+                source: event.source,
+                kind: EventKind::Start,
+            })
         }
-    }
+    };
+    events.advance(successor)?;
     crate::work::join_advance(1);
     Ok(())
 }
@@ -433,36 +456,44 @@ impl<K: IpKey> Events<K> {
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<Event<K>> {
+    fn advance(&mut self, next: Option<Event<K>>) -> Result<()> {
+        // Only the minimum changes. Its successor can only move down the heap.
         if self.small {
-            let index = self.smallest()?;
-            return Some(self.values.swap_remove(index));
-        }
-        let root = *self.values.first()?;
-        let last = self.values.pop()?;
-        if !self.values.is_empty() {
-            self.values[0] = last;
-            let mut parent = 0usize;
-            loop {
-                let left = parent * 2 + 1;
-                if left >= self.values.len() {
-                    break;
-                }
-                let right = left + 1;
-                let child =
-                    if right < self.values.len() && before(self.values[right], self.values[left]) {
-                        right
-                    } else {
-                        left
-                    };
-                if !before(self.values[child], self.values[parent]) {
-                    break;
-                }
-                self.values.swap(parent, child);
-                parent = child;
+            let index = self
+                .smallest()
+                .ok_or(Error::Corrupt("membership algebra event disappeared"))?;
+            if let Some(event) = next {
+                self.values[index] = event;
+            } else {
+                self.values.swap_remove(index);
             }
+            return Ok(());
         }
-        Some(root)
+        if let Some(event) = next {
+            self.values[0] = event;
+        } else {
+            self.values.swap_remove(0);
+        }
+        let mut parent = 0usize;
+        loop {
+            let left = parent * 2 + 1;
+            if left >= self.values.len() {
+                break;
+            }
+            let right = left + 1;
+            let child =
+                if right < self.values.len() && before(self.values[right], self.values[left]) {
+                    right
+                } else {
+                    left
+                };
+            if !before(self.values[child], self.values[parent]) {
+                break;
+            }
+            self.values.swap(parent, child);
+            parent = child;
+        }
+        Ok(())
     }
 
     fn smallest(&self) -> Option<usize> {
@@ -496,4 +527,42 @@ fn increment(value: u64, context: &'static str) -> Result<u64> {
     value
         .checked_add(1)
         .ok_or_else(|| Error::ArithmeticOverflow(context))
+}
+
+#[test]
+fn advance_preserves_ties_and_exhaustion_in_both_key_widths() {
+    fn check<K: IpKey>(low: K, high: K) {
+        for n in [1, 4, 5, 412] {
+            let mut queue = Events {
+                values: Vec::new(),
+                small: n <= 4,
+            };
+            for source in (0..n).rev() {
+                queue.push(Event {
+                    at: low,
+                    source,
+                    kind: EventKind::Start,
+                });
+            }
+            for source in 0..n {
+                let first = queue.peek().unwrap();
+                assert_eq!((first.at, first.source), (low, source));
+                queue
+                    .advance(Some(Event {
+                        at: high,
+                        source,
+                        kind: EventKind::End,
+                    }))
+                    .unwrap();
+            }
+            for source in 0..n {
+                let first = queue.peek().unwrap();
+                assert_eq!((first.at, first.source), (high, source));
+                queue.advance(None).unwrap();
+            }
+            assert!(queue.peek().is_none());
+        }
+    }
+    check(crate::Ipv4Key(0), crate::Ipv4Key(u32::MAX));
+    check(crate::Ipv6Key::MIN, crate::Ipv6Key::MAX);
 }

@@ -81,7 +81,7 @@ impl LiveWriter {
         let source = Source::new(source)?;
         require_compatible_source(self, &source)?;
         cancellation.check()?;
-        self.start_feed_workflow_draft()?;
+        self.start_feed_workflow_draft(cancellation)?;
         Ok(source)
     }
 }

@@ -461,3 +461,45 @@ func TestRefusedOpenPathMovedReleasesLock(t *testing.T) {
 		t.Fatal("exclusive lifetime lock leaked by the NameNotFound refusal")
 	}
 }
+
+func TestOpenClaimFollowsGrowthAndShrink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mapped files can retain the physical tail")
+	}
+	path := makeEmptyDB(t)
+	c, err := OpenWriter(path, testBudget(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	page := make([]byte, format.PageSize)
+	if _, err := f.ReadAt(page, 0); err != nil {
+		t.Fatal(err)
+	}
+	for i, pages := range []uint64{5, 2} {
+		size := pages * format.PageSize
+		if err := f.Truncate(int64(size)); err != nil {
+			t.Fatal(err)
+		}
+		format.PutU64(page[48:56], uint64(i+2))
+		format.PutU64(page[72:80], pages)
+		format.PutU32(page[252:256], format.MetaCRC32C(page))
+		if _, err := f.WriteAt(page, int64(i*format.PageSize)); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SelectCommitted(); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.TrimCommittedTail(); err != nil {
+			t.Fatal(err)
+		}
+		if c.m.Size() != size || c.m.PhysicalSize() != size {
+			t.Fatalf("mapped %d, physical %d, want %d", c.m.Size(), c.m.PhysicalSize(), size)
+		}
+	}
+}

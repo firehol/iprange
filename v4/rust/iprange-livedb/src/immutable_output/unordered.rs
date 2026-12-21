@@ -270,7 +270,7 @@ impl FeedKey for Ipv6Key {
     }
 }
 
-struct OneFeed;
+pub(crate) struct OneFeed;
 
 impl MembershipWords for OneFeed {
     fn word_count(&self) -> u32 {

@@ -49,6 +49,7 @@ impl LiveWriter {
             ));
         }
         let operation_nonce = self.core.begin_transaction()?;
+        self.recycle(cancellation)?;
         Ok(DirectState {
             operation_nonce,
             cancellation: cancellation.clone(),

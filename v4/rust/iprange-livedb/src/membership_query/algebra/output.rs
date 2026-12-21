@@ -25,6 +25,7 @@ struct BuildFailure {
 }
 
 struct Prepared {
+    streaming_union: bool,
     heap: Heap,
     plan: Plan,
     catalog_globals: Vec<u32>,
@@ -55,6 +56,8 @@ struct OutputSink<'a, K> {
     interned_positions: Vec<u32>,
     interned_membership: Option<u32>,
     pending: Option<Pending<K>>,
+    released_pages: u64,
+    revisit_page: u64,
     output_ranges: u64,
     output_addresses: Cardinality129,
     cancellation_work: u16,
@@ -160,6 +163,7 @@ fn build(
         file: failure.file,
         cause: failure.cause,
     })?;
+    builder.streaming_union = prepared.streaming_union;
     if let Some(metadata) = metadata_json {
         if let Err(cause) = builder.write_metadata_with_budget(metadata, prepared.heap.remaining())
         {
@@ -297,6 +301,8 @@ fn build_family<K: OutputKey>(
         interned_positions,
         interned_membership: None,
         pending: None,
+        released_pages: 0,
+        revisit_page: 0,
         output_ranges: 0,
         output_addresses: Cardinality129::ZERO,
         cancellation_work: 0,
@@ -327,6 +333,7 @@ impl Prepared {
             return Err(Error::BudgetExceeded("membership algebra output feeds"));
         }
         Ok(Self {
+            streaming_union: false,
             heap,
             plan,
             catalog_globals,
@@ -431,8 +438,21 @@ impl Plan {
 }
 
 impl<K: OutputKey> SegmentSink<K> for OutputSink<'_, K> {
-    fn enable_cache(&mut self, heap: &mut Heap, max_bytes: u64) -> Result<()> {
-        self.cache.enable(heap, max_bytes)
+    fn streaming_union(&self) -> bool {
+        self.builder.streaming_union
+    }
+
+    fn enable_cache(&mut self, heap: &mut Heap, max_bytes: u64, shares: usize) -> Result<()> {
+        if matches!(self.mode, AlgebraOutputMode::Flat(_)) {
+            return Ok(());
+        }
+        let reserved = if self.builder.streaming_union {
+            self.builder.defer_union_counts(heap, max_bytes)?
+        } else {
+            0
+        };
+        self.cache
+            .enable_scaled(heap, max_bytes.saturating_sub(reserved), shares)
     }
 
     fn segment(
@@ -519,6 +539,10 @@ impl<K: OutputKey> OutputSink<'_, K> {
             self.interned_membership = Some(membership);
         }
         K::push_interned(self.builder, pending.from, pending.to, membership)?;
+        if self.builder.streaming_union && self.output_ranges & 0xffff == 0xffff {
+            self.builder
+                .release_completed_chunks(&mut self.released_pages, &mut self.revisit_page);
+        }
         self.output_ranges = self
             .output_ranges
             .checked_add(1)
@@ -638,5 +662,41 @@ fn failure_from_early(
             None,
             None,
         )),
+    }
+}
+
+impl super::MembershipAlgebra<'_> {
+    /// Build a live union preserving feed names in a private, unpublished tree.
+    /// The caller owns directory durability and must abandon the tree on error.
+    /// See [crate::private_build] for the isolation contract.
+    pub fn build_private_union(
+        &self,
+        destination: &Path,
+        value_tag: ValueTag,
+        slots: u32,
+        metadata: &[u8],
+        budget: AlgebraOutputBudget,
+        cancellation: &CancellationToken,
+    ) -> Result<()> {
+        validate_budget(budget, PublicationPolicy::FailIfExists)?;
+        cancellation.check()?;
+        let mode = AlgebraOutputMode::PreserveFeeds;
+        let operation = AlgebraSetOperation::Union(super::FeedSelection::All);
+        let mut prepared = Prepared::new(self, operation, mode, 0, cancellation)?;
+        prepared.streaming_union = cfg!(target_os = "linux");
+        crate::private_build::create(destination, Some(slots), cancellation, |file| {
+            build(
+                self,
+                file,
+                value_tag,
+                mode,
+                Some(metadata),
+                budget,
+                prepared,
+                cancellation,
+            )
+            .map(|built| built.finished)
+            .map_err(|failure| failure.cause)
+        })
     }
 }

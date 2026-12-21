@@ -221,6 +221,16 @@ impl Sidecar {
     }
 
     pub(crate) fn initialize_creating(&self) -> Result<()> {
+        self.initialize(State::Creating)?;
+        crate::fault::crash("create.after_sidecar_sync");
+        Ok(())
+    }
+
+    pub(crate) fn initialize_private_ready(&self) -> Result<()> {
+        self.initialize(State::Ready)
+    }
+
+    fn initialize(&self, state: State) -> Result<()> {
         let length = sidecar_length(self.header.capacity)?;
         self.file.set_len(length)?;
         {
@@ -231,10 +241,9 @@ impl Sidecar {
         let mapping = guard
             .as_mut()
             .ok_or(Error::WrongState("reader table mapping is unavailable"))?;
-        write_header_mapping(mapping, self.header, State::Creating)?;
+        write_header_mapping(mapping, self.header, state)?;
         mapping.flush_page(0, 1)?;
         self.file.sync_all()?;
-        crate::fault::crash("create.after_sidecar_sync");
         Ok(())
     }
 

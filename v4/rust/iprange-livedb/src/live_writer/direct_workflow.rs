@@ -145,6 +145,7 @@ impl LiveWriter {
         }
         cancellation.check()?;
         self.core.begin_range_workflow()?;
+        self.recycle(cancellation)?;
         let max_heap_bytes = self.core.max_heap_bytes();
         let timestamp = matches!(
             workflow,

@@ -223,13 +223,20 @@ func (c *Core) rebootstrap() error {
 // TrimCommittedTail removes any unpublished tail, mirroring Rust
 // WriterCore::trim_committed_tail: when the physical extent exceeds the
 // committed generation the file is shrunk to the committed bytes and
-// synced to stable storage; a committed==physical core is a no-op. If the
+// synced to stable storage. A matching length still needs a current view. If the
 // shrink succeeds but the sync fails, the tracked physical extent is
 // already updated (Rust parity), so a retried trim is a no-op: the caller
 // must abort on the error and let the next open re-trim.
 func (c *Core) TrimCommittedTail() error {
-	if c.base.PhysicalBytes == c.base.CommittedBytes {
-		return nil
+	excess := c.base.PhysicalBytes != c.base.CommittedBytes
+	// A surviving header must be durable before its retired pages are reused.
+	if excess || c.base.Meta.RetirementRoot != 0 {
+		if err := c.m.SyncFile(); err != nil {
+			return err
+		}
+	}
+	if !excess {
+		return c.m.ClaimExtent(c.base.CommittedBytes)
 	}
 	if err := c.m.Shrink(c.base.CommittedBytes); err != nil {
 		return err

@@ -15,6 +15,24 @@ pub(crate) struct PreparedReclamation {
 }
 
 impl WriterCore {
+    pub(crate) fn has_retirements(&self) -> bool {
+        self.base.meta.retirement_root != 0
+    }
+
+    pub(crate) fn recycle(&mut self, bound: u64, cancellation: &CancellationToken) -> Result<()> {
+        let draft = self
+            .draft
+            .as_mut()
+            .expect("recycling requires a fresh draft");
+        let mut store = DraftStore::new(
+            &mut self.mapping,
+            self.base.meta.page_count,
+            self.budget,
+            draft,
+        );
+        store.recycle(bound, &mut || cancellation.check())
+    }
+
     pub(crate) fn prepare_reclamation(
         &mut self,
         oldest_reader: Option<u64>,

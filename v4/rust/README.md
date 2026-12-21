@@ -491,3 +491,39 @@ These synthetic measurements demonstrate removal of avoidable construction work,
 not universal optimality. Unordered inputs still require normalization and a
 final range pass. The optional membership translation cache adds at most 8 KiB
 of heap; RSS is process-wide, and not every shape uses less peak memory.
+
+## Live write lifecycle
+
+Keep one writer open. Stage changes in a copy-on-write transaction, explicitly
+commit once at the visibility boundary, check durability and cleanup, then
+close. Closing an unfinished draft aborts it. Existing readers keep their
+generation. New readers select the complete published generation.
+
+An ordinary Rust draft samples the oldest registered reader under the gate.
+Readers arriving later can only pin the base or newer. The draft moves whole
+safe retirement groups into the free bitmap before edits. Private scratch and
+low free pages precede file growth. Newly replaced pages remain protected
+until a later draft. No periodic reclamation job is needed.
+
+Publication syncs private pages, writes the alternate header, then syncs it.
+Only then may the file lose a free suffix. A valid longer predecessor proves
+generation continuity in both current readers but is never mapped. A failed
+physical trim leaves a committed update with cleanup pending. Reopen retries
+cleanup. Older SDK builds may refuse a shortened live file.
+
+Writer open refreshes the mapping after claiming the writer slot. If a
+previous writer left retired pages or a pending trim, open first syncs the
+visible header. This protects the last durable generation if the previous
+process stopped before its final sync. This recovery step is separate from
+the two publication barriers. Holding the writer open avoids repeating it
+between transactions. The Go reader supports the same shorter files. The
+Go writer still uses its explicit reclamation operation.
+
+## Combining many membership files
+
+A source with at most one distinct membership needs only the decoder's
+last value. When publishing a union that preserves feed names, the SDK
+can use spare input cache shares for recurring output combinations.
+This stays within the caller's heap budget. A miss always uses the normal
+dictionary lookup. The event queue advances the earliest input in place,
+preserving source order at equal addresses.

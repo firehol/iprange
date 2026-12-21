@@ -337,8 +337,13 @@ fn failed_reclamation_discards_its_complete_private_draft() {
     let cancellation = CancellationToken::new();
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.assign_v4(Ipv4Key(10), Ipv4Key(20), 1).unwrap();
+    // A single retired page now fits the one-page budget without a bitmap.
+    for n in (100..4096).step_by(2) {
+        transaction.assign_v4(Ipv4Key(n), Ipv4Key(n), 3).unwrap();
+    }
     transaction.commit().unwrap();
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
+    transaction.clear_v4(Ipv4Key(100), Ipv4Key(4095)).unwrap();
     transaction.assign_v4(Ipv4Key(12), Ipv4Key(18), 2).unwrap();
     transaction.commit().unwrap();
     writer.close().unwrap();

@@ -82,6 +82,9 @@ impl Store for MemoryStore {
 }
 
 impl BitmapStore for MemoryStore {
+    fn require_private_bitmap(&self, _: u32, _: u16) -> Result<()> {
+        Ok(())
+    }
     fn allocate_bitmap_page(&mut self) -> Result<u32> {
         let page_number = self.pages.len() as u32;
         self.pages.push([0; PAGE_SIZE]);

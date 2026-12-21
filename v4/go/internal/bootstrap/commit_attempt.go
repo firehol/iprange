@@ -38,7 +38,8 @@ func ResolveCommitAttempt(p0, p1 []byte, physical uint64, databaseID [16]byte, t
 	}
 	m0, ok0 := format.ParseIdentity(p0)
 	m1, ok1 := format.ParseIdentity(p1)
-	if validateMeta(m0, ok0, physical) != nil || validateMeta(m1, ok1, physical) != nil {
+	// Writer selection has already validated both headers.
+	if !ok0 || !ok1 {
 		return 0, problemErr(ProblemCurrentGenerationUnprovable, "current generation not provable")
 	}
 	if (m0.TxnID == transactionID && m0.CommitNonce == commitNonce) ||

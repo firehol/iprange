@@ -269,7 +269,7 @@ impl Mapping {
         self.require_write()?;
         let len = checked_len(len)?;
         let previous = self.len;
-        self.map = None;
+        self.unmap();
         self.file().set_len(len as u64)?;
         self.replace_map(len)?;
         if len > previous {
@@ -314,6 +314,28 @@ impl Mapping {
         require_file_extent(self.file(), len)?;
         self.map = None;
         self.replace_map(len)
+    }
+
+    /// Drop resident translations without invalidating the mapping or syncing.
+    pub(crate) fn release_range(&self, offset: u64, bytes: u64) {
+        #[cfg(target_os = "linux")]
+        if let Some(map) = self.map.as_ref() {
+            let len = bytes.min(self.len().saturating_sub(offset)) as usize;
+            if len != 0 {
+                // SAFETY: map_nonempty only creates shared file mappings. Linux
+                // retains their contents in the backing file's page cache, even
+                // for dirty pages. No private or anonymous mappings are allowed.
+                let _ = unsafe {
+                    map.unchecked_advise_range(
+                        memmap2::UncheckedAdvice::DontNeed,
+                        offset as usize,
+                        len,
+                    )
+                };
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (offset, bytes);
     }
 
     fn raw(&self) -> Result<&MmapRaw> {
@@ -546,6 +568,11 @@ mod tests {
             page.fill(0);
             page.put_u64(17, 0x8877_6655_4433_2211).unwrap();
         }
+        mapping.release_range(0, mapping.len());
+        assert_eq!(
+            u64_le(mapping.page(2, 3).unwrap(), 17),
+            0x8877_6655_4433_2211
+        );
         mapping.flush_page(2, 3).unwrap();
         mapping.sync_file().unwrap();
 
@@ -581,6 +608,20 @@ mod tests {
             .range(200, 6)
             .unwrap()
             .equals(0, b"mapped"));
+    }
+
+    #[cfg(all(unix, target_pointer_width = "64"))]
+    #[test]
+    fn failed_resize_leaves_no_stale_extent() {
+        let (_path, file) = TestFile::new();
+        let size = (2 * PAGE_SIZE) as u64;
+        file.set_len(size).unwrap();
+        let mut mapping = Mapping::read_write(file, size).unwrap();
+        // This length cannot be represented by the signed file offset.
+        assert!(mapping.resize(u64::MAX).is_err());
+        assert_eq!(mapping.len(), 0);
+        mapping.remap(size).unwrap();
+        mapping.page(1, 2).unwrap();
     }
 
     #[test]

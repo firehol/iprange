@@ -203,6 +203,42 @@ fn same_names_merge_globally_and_all_set_outputs_are_exact_v4_files() {
     assert_eq!(comparison.union_addresses, Cardinality129::from_u64(25));
     assert!(!comparison.equal);
 
+    // A private union can release resident input pages. Reusing the same
+    // pinned sources afterwards must still produce the identical union.
+    let private = files.path("private-union");
+    algebra
+        .build_private_union(
+            &private,
+            ValueTag::new(b"union").unwrap(),
+            4,
+            br#"{"kind":"union"}"#,
+            AlgebraOutputBudget {
+                max_open_files: 2,
+                ..output_budget()
+            },
+            &cancellation,
+        )
+        .unwrap();
+    let mut live = LiveReader::open(&private, &cancellation).unwrap();
+    assert_eq!(live.info().unwrap().range_record_count, 7);
+    let mut found = Vec::new();
+    live.membership_query()
+        .unwrap()
+        .matching_feeds_v4(
+            Ipv4Key(9),
+            &mut |name| {
+                found.push(name);
+                Ok(())
+            },
+            &cancellation,
+        )
+        .unwrap();
+    assert_eq!(
+        found.iter().map(FeedName::as_str).collect::<Vec<_>>(),
+        ["x", "y", "z"]
+    );
+    live.close().unwrap();
+
     let union = algebra
         .publish_set(
             &union_path,

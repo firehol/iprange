@@ -336,6 +336,12 @@ commit nonce, kind-specific zero fields, root/count relations, root bounds,
 lengths, counts, transaction, file geometry, and checked host-addressability
 requirements are valid without reading another non-meta page.
 
+For live files, an immediately preceding meta may describe a longer file.
+Count it as evidence only when the higher generation fits and passes every
+check, both slots have correct parity and identical static identity, and the
+predecessor passes every check except physical length. Never map this older
+extent. Use the same proof for commit resolution.
+
 Selection is:
 
 1. If both metas are identity-readable and static identity differs, open fails.
@@ -1165,7 +1171,7 @@ At `MAX_PAGE_COUNT`, absence of an eligible bit returns
 `off_t`, and host-index conversions precede every access.
 
 Active readers do not by themselves change this allocation order. The external
-reader table protects retired transaction groups; `Reclaim` alone moves a
+reader table protects retired transaction groups. Ordinary writes move each
 complete reader-safe group into the free bitmap. Once its bit is committed free,
 the lowest eligible page is reusable even while unrelated readers of safe
 generations remain active. There is no zero-reader precondition and no
@@ -1180,11 +1186,11 @@ page is checked and copied at most once per transaction; its private copy is
 then updated in place.
 
 The four `allocator_reserve` entries break the bitmap's allocation dependency.
-A transaction uses a nonzero reserve entry only as the destination of a
-committed bitmap-page copy, removes it from the pending meta, and otherwise
-falls back to tail growth for such copies. Four pages are sufficient for the
+A transaction uses reserve entries for bitmap copies. A safe retired page
+may bootstrap the first copy. When no free bits remain, consume the lowest
+remaining reserve before growing the file. Clear the entry on allocation. Four pages are sufficient for the
 maximum free-bitmap path at the `2^32` page limit. Before commit, empty reserve
-slots may be replenished with aligned tail pages. Reserve contents are ignored
+slots may be replenished from private leftovers or eligible holes. Never grow the tail solely to fill reserve slots. Reserve contents are ignored
 until overwritten; abort therefore leaves every reserve named by the selected
 meta safely reusable even if the failed draft wrote it.
 
@@ -1195,10 +1201,8 @@ committed page is different: it is never reused by the same transaction and is
 inserted into the retirement tree under the target transaction.
 
 Every ordinary commit retires replaced committed pages, whether or not a reader
-currently needs them. Commit does not perform reader-dependent allocator
-finalization. This deliberate one-maintenance-operation delay gives one uniform
-bounded commit path. `Reclaim` alone proves which retired generations are safe,
-moves their pages to the free bitmap, and removes their retirement entries.
+currently needs them. The next ordinary draft recycles safe groups under the
+reader bound, removing their retirement records before application edits.
 The retirement tree contains only unreclaimed pages, not permanent history.
 
 ### 13.1 Retirement tree
@@ -1255,9 +1259,17 @@ contains exact reclaimed transaction/page counters and the complete
 `CommitResult`. The operation lock remains held from the reader scan through
 publication; existing readers continue and new registration waits.
 
-Normal live commits do not reduce committed `page_count`, even when the highest
-pages become free. Only unpublished tail cleanup may truncate a live file.
-Compact snapshots are the supported physical compaction path.
+Ordinary drafts sample the oldest reader under the operation gate before
+editing. Bound reuse by the committed base transaction even with no readers.
+Later readers can only pin that base or newer. Transfer safe groups into the
+draft before allocating application pages. Never reuse a page retired by the
+draft itself. Abort and no-op edits publish no maintenance generation.
+Explicit Reclaim remains optional.
+
+Drop unused suffixes from the new page count. Keep the old committed extent
+through data sync, meta publication and meta sync. Then trim under the gate.
+A failed trim after durable publication is a cleanup error on a committed
+write. On reopen establish durability before removing excess physical pages.
 
 Every committed page from 2 through `page_count-1` is exactly one of:
 
@@ -1373,9 +1385,9 @@ The durability phases are:
 3. Begin writing the complete target meta page.
 4. Synchronize the target meta page to durable storage.
 5. While still holding the operation lock, update the writer lease to the new
-   selected transaction, apply the platform tail-cleanup rule to provably
-   unpublished excess growth when needed, and perform other non-publication
-   cleanup.
+   selected transaction and apply the platform tail-cleanup rule to excess
+   growth and a newly free suffix. Report any remaining excess on failure
+   against the new committed identity and length.
 
 A failure before phase 3 begins is `NotCommitted`; the previous meta remains
 authoritative. A storage failure still makes the handle unusable.
@@ -1388,10 +1400,10 @@ Every `OutcomeUnknown` writer is unconditionally close-only and returns
 `coordination_cleanup == RetainedWriterCloseRequired` with
 `cleanup_state == ResiduePossible`; it is never reusable or consumable merely
 because no separate artifact cleanup failed. `Close` reselects the main metas
-under the operation lock. It applies the platform tail-cleanup rule only when
-the old generation remains selected, or marks the obligation satisfied by
-supersession when the exact attempted or a valid later generation is selected,
-before clearing the retained lease.
+under the operation lock. If the old generation remains selected, remove
+unpublished growth. For a selected shorter successor, sync the surviving
+header before trimming. Recover a lost mapping before retrying close.
+Clear the retained writer lease after cleanup.
 
 Successful phase 4 is `Committed`. A later cleanup failure remains `Committed`
 and the transaction MUST NOT be retried. Artifact residue is listed completely;
@@ -2167,8 +2179,10 @@ The gate is:
 
 - exclusive while a live open scans the table and claims a lease or slot;
 - shared while an established reader clears its slot;
-- exclusive during commit and reclamation from their reader scan through
-  metadata publication; and
+- exclusive briefly before ordinary draft edits to capture the reuse bound
+- exclusive during publication through post-sync tail trimming, and throughout
+  explicit reclamation
+
 - exclusive for offline coordination transitions.
 
 This barrier prevents a writer from publishing between a reader's meta
@@ -2212,19 +2226,25 @@ performs no full-file validation and no data-page checksum walk.
 A reader slot at transaction `R` protects every page retired by transaction
 `T` when `R < T`. Therefore a complete retirement transaction group is safe
 to reclaim exactly when no active slot contains a transaction below its
-`retired_by_txn`. Reclaim holds the gate exclusively from this scan through
-its own commit.
+`retired_by_txn`. Only the optional explicit Reclaim operation holds the gate from this scan
+through its own commit. Ordinary writes use the short scan in section 15.4.
 
 A live writer open follows the same main/sidecar validation and full slot scan,
 then claims the writer range. It returns `WriterBusy` when that range is
-owned. After the claim, an aligned physical tail beyond the selected committed
-length is unpublished growth and is handled by the platform tail-cleanup rule
-before the writer is returned. A short or unaligned file fails bootstrap.
+owned. After the claim, the writer refreshes the mapped length and physical
+size against the generation selected under the gate. The previous writer
+may have grown or shortened the file since the first mapping. An aligned
+physical tail may be unpublished growth or a pending trim. Apply the platform
+tail-cleanup rule before returning the writer. A file shorter than the
+selected generation or with an unaligned length fails bootstrap.
 
 ### 15.4 Commit barrier
 
-Ordinary data commit always retires every replaced committed page. It does not
-make reader-dependent allocation decisions.
+Ordinary data commit always retires every replaced committed page. Before allocation the draft
+samples the oldest registered generation under the gate, then releases it.
+A writer opening a database with retired pages must establish the durability
+of the visible header before recycling, even at unchanged physical length.
+A preceding writer may have died after writing its header but before sync.
 
 Commit preparation finishes before taking the gate. The writer then holds the
 gate exclusively while it:
@@ -2234,8 +2254,9 @@ gate exclusively while it:
 3. scans every reader slot for malformed active state;
 4. synchronizes all private non-meta pages and file growth;
 5. writes the complete alternate meta page;
-6. synchronizes that meta page; and
-7. releases the gate.
+6. synchronizes that meta page
+7. removes any free suffix from the physical file when supported
+8. releases the gate.
 
 Existing readers continue through retained mappings limited to their pinned
 committed extent. New readers cannot select a generation until publication

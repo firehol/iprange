@@ -50,6 +50,9 @@ impl Store for GuardStore {
 }
 
 impl BitmapStore for GuardStore {
+    fn require_private_bitmap(&self, _: u32, _: u16) -> Result<()> {
+        Ok(())
+    }
     fn allocate_bitmap_page(&mut self) -> Result<u32> {
         Err(Error::Corrupt("guard store does not allocate"))
     }

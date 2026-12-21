@@ -7,6 +7,7 @@ use crate::error::{Error, Result};
 use crate::heap::Heap;
 
 const MAX_ENTRIES: usize = 1024;
+const MAX_PROBES: usize = 2048;
 const MAX_POSITIONS: usize = 65_536;
 
 #[derive(Clone, Copy, Default)]
@@ -39,6 +40,15 @@ impl SequenceCache {
     }
 
     pub(super) fn enable(&mut self, heap: &mut Heap, max_bytes: u64) -> Result<()> {
+        self.enable_scaled(heap, max_bytes, 1)
+    }
+
+    pub(super) fn enable_scaled(
+        &mut self,
+        heap: &mut Heap,
+        max_bytes: u64,
+        shares: usize,
+    ) -> Result<()> {
         if !self.slots.is_empty() {
             return Ok(());
         }
@@ -51,7 +61,7 @@ impl SequenceCache {
             .unwrap_or(usize::MAX)
             .checked_div(minimum)
             .unwrap_or(0)
-            .min(MAX_ENTRIES);
+            .min(MAX_ENTRIES * shares.min(256));
         let entry_limit = floor_power_of_two(possible);
         if entry_limit == 0 {
             return Ok(());
@@ -65,7 +75,7 @@ impl SequenceCache {
         let remaining = usize::try_from(available)
             .unwrap_or(usize::MAX)
             .saturating_sub(slot_bytes);
-        let position_capacity = (remaining / size_of::<u32>()).min(MAX_POSITIONS);
+        let position_capacity = (remaining / size_of::<u32>()).min(MAX_POSITIONS * shares.min(32));
         if position_capacity == 0 {
             return Ok(());
         }
@@ -103,7 +113,8 @@ impl SequenceCache {
         }
         let hash = hash_sequence(positions, cancellation)?;
         let mut index = hash as usize & self.mask;
-        for _ in 0..self.slots.len() {
+        // A long collision chain is a cache miss. Insertion uses the same bound.
+        for _ in 0..self.slots.len().min(MAX_PROBES) {
             let slot = self.slots[index];
             if slot.length_plus_one == 0 {
                 return Ok(None);
@@ -130,7 +141,7 @@ impl SequenceCache {
 
     fn find(&self, hash: u64, matches: impl Fn(Slot) -> bool) -> Option<Slot> {
         let mut index = hash as usize & self.mask;
-        for _ in 0..self.slots.len() {
+        for _ in 0..self.slots.len().min(MAX_PROBES) {
             let slot = self.slots[index];
             if slot.length_plus_one == 0 {
                 return None;
@@ -155,7 +166,7 @@ impl SequenceCache {
         let offset = u32::try_from(self.positions.len())
             .map_err(|_| Error::BudgetExceeded("membership sequence cache"))?;
         let mut index = hash as usize & self.mask;
-        for _ in 0..self.slots.len() {
+        for _ in 0..self.slots.len().min(MAX_PROBES) {
             if self.slots[index].length_plus_one == 0 {
                 self.positions.extend_from_slice(positions);
                 self.slots[index] = Slot {
@@ -225,4 +236,27 @@ fn mix(mut value: u64) -> u64 {
     value ^= value >> 27;
     value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
     value ^ (value >> 31)
+}
+
+#[test]
+fn scaled_cache_respects_budget_and_reuses_late_sequences() {
+    let token = CancellationToken::new();
+    let minimum = (2 * size_of::<Slot>() + size_of::<u32>()) as u64;
+    for budget in [0, minimum - 1, minimum, 4 * 1024 * 1024] {
+        let mut heap = Heap::new(budget);
+        let mut cache = SequenceCache::empty();
+        cache.enable_scaled(&mut heap, budget, 12).unwrap();
+        assert!(heap.used() <= budget);
+        for i in 1..=2048 {
+            cache.insert_sequence(&[0, i], i, &token).unwrap();
+        }
+        for i in 1..=2048 {
+            let value = cache.sequence_value(&[0, i], &token).unwrap();
+            if budget >= 4 * 1024 * 1024 {
+                assert_eq!(value, Some(i));
+            } else {
+                assert_eq!(value, None);
+            }
+        }
+    }
 }

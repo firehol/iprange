@@ -40,7 +40,30 @@ impl Store for DraftStore<'_> {
         F: FnOnce(Self::ReadPage<'a>) -> Result<T>,
     {
         require_page(page_number, self.draft.meta.page_count)?;
-        inspect(self.mapping.page(page_number, self.draft.meta.page_count)?)
+        let page = self.mapping.page(page_number, self.draft.meta.page_count)?;
+        if matches!(
+            page_header::page_type(page),
+            Some(crate::retirement::LEAF_TYPE | crate::retirement::BRANCH_TYPE)
+        ) && page_header::has_magic(page)
+        {
+            // Validate each committed retirement path before using its pages as scratch.
+            let mut path = self.draft.checked_retirement.get();
+            let slot = path
+                .get_mut(page_header::level(page) as usize)
+                .ok_or(Error::Corrupt("invalid retirement level"))?;
+            if *slot != page_number {
+                if page_header::born_txn(page) == self.target_txn() {
+                    if !self.dirty_chain_contains(page_number)? {
+                        return Err(Error::Corrupt("unowned retirement page"));
+                    }
+                } else if !page_checksum::valid(page) {
+                    return Err(Error::Corrupt("invalid retirement checksum"));
+                }
+                *slot = page_number;
+                self.draft.checked_retirement.set(path);
+            }
+        }
+        inspect(page)
     }
 
     fn allocate(&mut self) -> Result<u32> {
@@ -49,7 +72,14 @@ impl Store for DraftStore<'_> {
         }
         let mut root = self.draft.meta.free_bitmap_root;
         let mut retired = RetiredPages::new();
-        let limit = self.committed_page_count;
+        // Bitmap COW during recycling can cross a tree-height boundary.
+        if self.trimming_limit.is_none()
+            && self.draft.meta.page_count != self.committed_page_count
+            && root != 0
+        {
+            free_bitmap::ensure_level(self, &mut root, self.draft.meta.page_count)?;
+        }
+        let limit = self.bitmap_limit();
         if let Some(page) = free_bitmap::take_lowest(self, &mut root, limit, &mut retired)? {
             self.draft.meta.free_bitmap_root = root;
             self.draft.allocator_retired.extend(retired.as_slice())?;
@@ -57,6 +87,18 @@ impl Store for DraftStore<'_> {
             return Ok(page);
         }
         self.draft.meta.free_bitmap_root = root;
+        if let Some(slot) = self
+            .draft
+            .meta
+            .allocator_reserve
+            .iter_mut()
+            .filter(|p| **p != 0)
+            .min()
+        {
+            let page = std::mem::take(slot);
+            self.claim_allocated(page)?;
+            return Ok(page);
+        }
         self.allocate_tail()
     }
 
@@ -136,13 +178,15 @@ impl DraftStore<'_> {
 
             let txn = self.draft.meta.txn_id;
             let limit = self.draft.meta.page_count;
-            let (next, data_page) = self.inspect_page(page_number, |page| {
-                let next = dirty_next(u32_le(page, page_checksum::OFFSET), page_number, limit)?;
-                if page_header::has_magic(page) && page_header::born_txn(page) != txn {
-                    return Err(Error::Corrupt("dirty page has the wrong transaction"));
-                }
-                Ok((next, page_header::has_magic(page)))
-            })?;
+            // Earlier dirty links now contain checksums, so this pass must
+            // follow its own cursor instead of searching from the head.
+            require_page(page_number, limit)?;
+            let page = self.mapping.page(page_number, limit)?;
+            let next = dirty_next(u32_le(page, page_checksum::OFFSET), page_number, limit)?;
+            let data_page = page_header::has_magic(page);
+            if data_page && page_header::born_txn(page) != txn {
+                return Err(Error::Corrupt("dirty page has the wrong transaction"));
+            }
             if data_page {
                 let mut page = self.mapping.page_mut(page_number, limit)?;
                 page_checksum::seal_mapped(&mut page)?;
@@ -264,6 +308,19 @@ fn dirty_next(tag: u32, page_number: u32, page_limit: u64) -> Result<u32> {
 }
 
 impl BitmapStore for DraftStore<'_> {
+    fn require_private_bitmap(&self, number: u32, level: u16) -> Result<()> {
+        let mut path = self.draft.private_bitmap.get();
+        let slot = &mut path[level as usize];
+        if *slot != number {
+            if !self.dirty_chain_contains(number)? {
+                return Err(Error::Corrupt("unowned bitmap page"));
+            }
+            *slot = number;
+            self.draft.private_bitmap.set(path);
+        }
+        Ok(())
+    }
+
     fn allocate_bitmap_page(&mut self) -> Result<u32> {
         if self.draft.private_head != 0 {
             return self.pop_private();
@@ -287,6 +344,7 @@ impl BitmapStore for DraftStore<'_> {
         page_number < 2
             || self.draft.meta.allocator_reserve.contains(&page_number)
             || self.draft.meta.roots().contains(&page_number)
+            || self.draft.base.roots().contains(&page_number)
     }
 }
 

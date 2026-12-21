@@ -144,7 +144,6 @@ impl<K: IpKey, V: Copy, P: Policy<K, V>> OrderedMerge<K, V, P> {
                 );
             };
             if old.to < incoming.from {
-                self.account_old(store)?;
                 self.emit(store, old.from, old.to, Some(old.value), None)?;
                 self.advance_old(store)?;
                 continue;
@@ -158,7 +157,6 @@ impl<K: IpKey, V: Copy, P: Policy<K, V>> OrderedMerge<K, V, P> {
                     Some(incoming.value),
                 );
             }
-            self.account_old(store)?;
             if old.from < incoming.from {
                 let end = previous(incoming.from, "ordered merge old prefix")?;
                 self.emit(store, old.from, end, Some(old.value), None)?;
@@ -198,7 +196,6 @@ impl<K: IpKey, V: Copy, P: Policy<K, V>> OrderedMerge<K, V, P> {
         }
         while let Some(old) = self.old {
             self.checkpoint(cancellation)?;
-            self.account_old(store)?;
             self.emit(store, old.from, old.to, Some(old.value), None)?;
             self.advance_old(store)?;
         }
@@ -262,22 +259,24 @@ impl<K: IpKey, V: Copy, P: Policy<K, V>> OrderedMerge<K, V, P> {
     ) -> Result<()> {
         let new = self.policy.transform(store, old, incoming)?;
         self.policy.observe(from, to, old, incoming, new)?;
-        if let Some(value) = new {
-            self.output.emit(store, Record { from, to, value })?;
-        }
-        Ok(())
-    }
-
-    fn account_old(&mut self, store: &mut DraftStore<'_>) -> Result<()> {
-        if !self.old_accounted {
-            let value = self
-                .old
-                .ok_or_else(|| Error::corrupt("ordered merge lost its old range"))?
-                .value;
-            if let Some(refcounts) = self.old_refcounts.as_mut() {
-                refcounts.add(store, value, -1)?;
+        // Each canonical run owns one reference. Matching starts cancel even
+        // when a later segment splits the old range or extends the new one.
+        let old_start = old.filter(|_| !self.old_accounted);
+        self.old_accounted |= old.is_some();
+        let new_start = if let Some(value) = new {
+            self.output
+                .emit(store, Record { from, to, value })?
+                .then_some(value)
+        } else {
+            None
+        };
+        if old_start != new_start {
+            if let (Some(run), Some(id)) = (self.old_refcounts.as_mut(), old_start) {
+                run.add(store, id, -1)?;
             }
-            self.old_accounted = true;
+            if let (Some(run), Some(id)) = (self.output.refcounts.as_mut(), new_start) {
+                run.add(store, id, 1)?;
+            }
         }
         Ok(())
     }
@@ -319,35 +318,28 @@ impl<K: IpKey> Output<K> {
         }
     }
 
-    fn emit(&mut self, store: &mut DraftStore<'_>, record: Record<K>) -> Result<()> {
+    fn emit(&mut self, store: &mut DraftStore<'_>, record: Record<K>) -> Result<bool> {
         if let Some(pending) = self.pending.as_mut() {
             if pending.value == record.value && pending.to.checked_next() == Some(record.from) {
                 pending.to = record.to;
                 crate::work::range_coalesced(1);
-                return Ok(());
+                return Ok(false);
             }
         }
         if let Some(pending) = self.pending.replace(record) {
-            self.push(store, pending)?;
+            self.builder.push(store, pending)?;
         }
-        Ok(())
+        Ok(true)
     }
 
     fn finish(&mut self, store: &mut DraftStore<'_>) -> Result<(u32, u64)> {
         if let Some(pending) = self.pending.take() {
-            self.push(store, pending)?;
+            self.builder.push(store, pending)?;
         }
         if let Some(refcounts) = self.refcounts.as_mut() {
             refcounts.flush(store, 1)?;
         }
         self.builder.finish(store)
-    }
-
-    fn push(&mut self, store: &mut DraftStore<'_>, record: Record<K>) -> Result<()> {
-        if let Some(refcounts) = self.refcounts.as_mut() {
-            refcounts.add(store, record.value, 1)?;
-        }
-        self.builder.push(store, record)
     }
 }
 

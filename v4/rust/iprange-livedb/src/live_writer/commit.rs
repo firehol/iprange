@@ -74,7 +74,11 @@ impl LiveWriter {
                 self.state = State::OutcomeUnknown;
                 self.failed_result(attempt, CommitDurability::OutcomeUnknown, cause)
             }
-            PublishOutcome::Committed => CommitResult {
+            PublishOutcome::Committed(Some(cause)) => {
+                self.state = State::Unusable;
+                self.failed_result(attempt, CommitDurability::Committed, cause)
+            }
+            PublishOutcome::Committed(None) => CommitResult {
                 attempted_database_id: attempt.database_id,
                 directory_identity: self.directory_identity,
                 main_identity: self.main_public_identity,
@@ -132,7 +136,7 @@ impl LiveWriter {
         durability: CommitDurability,
         cause: Error,
     ) -> CommitResult {
-        let cleanup = if self.core.has_draft() {
+        let cleanup = if self.core.has_draft() || durability == CommitDurability::Committed {
             self.unpublished_tail_cleanup(cause.code())
         } else {
             CommitCleanupArtifacts::clean()

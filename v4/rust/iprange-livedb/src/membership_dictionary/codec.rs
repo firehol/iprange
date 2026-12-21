@@ -136,6 +136,32 @@ impl Encoded {
     }
 }
 
+// Fresh output records start at zero. Fill counts immediately before sealing
+// so scattered dictionary updates never need a second tree traversal.
+pub(crate) fn finish_counts(
+    page: &mut crate::mapping::PageMut<'_>,
+    txn: u64,
+    counts: &mut [u64],
+) -> Result<()> {
+    let header =
+        slotted_page::inspect_tree_header(page.view(), txn, ID_BRANCH, ID_LEAF, 0, Some(0))
+            .map_err(|_| Error::Corrupt("invalid private membership leaf"))?;
+    for index in 0..header.item_count {
+        let cell = IdCodec::leaf_cell(page.view(), &header, index)?;
+        let record = IdCodec::read_leaf(cell)?;
+        if let Some(count) = counts.get_mut((record.id - 1) as usize) {
+            if record.refcount != 0 || *count == 0 {
+                return Err(Error::Corrupt("invalid private membership count"));
+            }
+            page.put_u64(
+                cell.source_offset() + REFCOUNT_OFFSET,
+                std::mem::take(count),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) struct IdCodec;
 
 impl Codec for IdCodec {

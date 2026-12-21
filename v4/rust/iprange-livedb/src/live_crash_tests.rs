@@ -352,6 +352,22 @@ fn crash_child() {
                 true,
             );
         }
+        "shrink" => {
+            let token = CancellationToken::new();
+            let mut writer = LiveWriter::open(&path, budget(), &token).unwrap();
+            // The high pages of the initial generation may still be retired
+            // by the first update. They become reusable on the next draft.
+            for value in 123..131 {
+                let mut tx = writer.begin_direct_transaction(&token).unwrap();
+                tx.assign_v4(Ipv4Key(10), Ipv4Key(20), value).unwrap();
+                let result = tx.commit().unwrap();
+                assert_eq!(
+                    result.durability,
+                    crate::CommitDurability::Committed,
+                    "{result:?}"
+                );
+            }
+        }
         "commit" => {
             let mut writer =
                 LiveWriter::open(&path, budget(), &crate::CancellationToken::new()).unwrap();
@@ -394,4 +410,93 @@ fn crash_child() {
         _ => panic!("unknown child action"),
     }
     panic!("configured crash point was not reached");
+}
+
+#[test]
+fn shrinking_commit_survives_both_sides_of_truncation() {
+    for point in [
+        "commit.before_tail_trim",
+        "commit.after_tail_trim",
+        "truncate",
+        "remap",
+    ] {
+        let files = Pair::new(point);
+        create(&files.0, 2);
+        let token = CancellationToken::new();
+        let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
+        let mut tx = writer.begin_direct_transaction(&token).unwrap();
+        for n in (0..4096).step_by(2) {
+            tx.assign_v4(Ipv4Key(n), Ipv4Key(n), 1).unwrap();
+        }
+        tx.commit().unwrap();
+        let mut pinned = LiveReader::open(&files.0, &token).unwrap();
+        let mut tx = writer.begin_direct_transaction(&token).unwrap();
+        tx.clear_v4(Ipv4Key(0), Ipv4Key(4095)).unwrap();
+        tx.commit().unwrap();
+        let mut tx = writer.begin_direct_transaction(&token).unwrap();
+        tx.assign_v4(Ipv4Key(10000), Ipv4Key(10000), 2).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(pinned.lookup_direct_v4(Ipv4Key(4094)).unwrap(), Some(1));
+        pinned.close().unwrap();
+        writer.close().unwrap();
+        let before = fs::metadata(&files.0).unwrap().len();
+        if point.starts_with("commit.") {
+            run_child(&files.0, "shrink", Some(point));
+        } else {
+            let remap = point == "remap";
+            crate::fault::TRIM_FAILURE.with(|fail| fail.set(Some(remap)));
+            let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
+            let mut failed = false;
+            for value in 123..131 {
+                let mut tx = writer.begin_direct_transaction(&token).unwrap();
+                tx.assign_v4(Ipv4Key(10), Ipv4Key(20), value).unwrap();
+                let result = tx.commit().unwrap();
+                assert_eq!(result.durability, crate::CommitDurability::Committed);
+                if result.cause.is_some() {
+                    failed = true;
+                    assert_eq!(result.cleanup.is_empty(), remap);
+                    if let Some(tail) = result.cleanup.get(0) {
+                        assert_eq!(tail.target_transaction_id, result.attempted_transaction_id);
+                        assert_eq!(
+                            tail.observed_tail_end_exclusive,
+                            Some(fs::metadata(&files.0).unwrap().len())
+                        );
+                        assert!(tail.committed_target_length < before);
+                    }
+                    assert!(writer.begin_direct_transaction(&token).is_err());
+                    break;
+                }
+            }
+            crate::fault::TRIM_FAILURE.with(|fail| fail.set(None));
+            assert!(failed);
+            assert_eq!(writer.close().unwrap().outcome, crate::CloseOutcome::Closed);
+        }
+        let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
+        writer.close().unwrap();
+        assert!(fs::metadata(&files.0).unwrap().len() < before);
+        let mut reader = LiveReader::open(&files.0, &token).unwrap();
+        let txn = reader.info().unwrap().transaction_id;
+        assert!((5..=12).contains(&txn));
+        assert_eq!(
+            reader.lookup_direct_v4(Ipv4Key(15)).unwrap(),
+            Some(123 + (txn - 5) as u32)
+        );
+        assert_eq!(reader.lookup_direct_v4(Ipv4Key(10000)).unwrap(), Some(2));
+        reader.close().unwrap();
+        use crate::validation::{
+            validate, ValidationBudget, ValidationFinding, ValidationMode, ValidationSinkControl,
+        };
+        let mut sink = |_: &ValidationFinding| Ok(ValidationSinkControl::Continue);
+        assert!(
+            validate(
+                &files.0,
+                ValidationMode::LiveCurrent,
+                &ValidationBudget::heap_only(2 * 1024 * 1024, 2),
+                &token,
+                &mut sink
+            )
+            .unwrap()
+            .valid
+        );
+    }
 }

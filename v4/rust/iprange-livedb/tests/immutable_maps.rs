@@ -619,3 +619,50 @@ fn single_slot_translation_collisions_preserve_all_memberships() {
     }
     validate(&file.0);
 }
+
+#[test]
+fn private_build_preserves_existing_files_and_rejects_overlap() {
+    let path = File::new();
+    let side = File(PathBuf::from(format!("{}.readers", path.0.display())));
+    let budget = ImmutableFeedBudget::new(2 * 1024 * 1024, 2000, 0, 4);
+    let cancel = CancellationToken::new();
+    let feed = |path: &File, rows: &[AddressRange<Ipv4Key>]| {
+        private_build::feed_v4(
+            &path.0,
+            tag(),
+            FeedName::new("one").unwrap(),
+            b"{}",
+            &mut SliceSource::new(rows),
+            &budget,
+            &cancel,
+        )
+    };
+    fs::write(&side.0, b"existing").unwrap();
+    assert!(private_build::direct_v4(
+        &path.0,
+        tag(),
+        4,
+        b"{}",
+        &mut SliceSource::new(&[]),
+        &budget,
+        &cancel
+    )
+    .is_err());
+    assert!(feed(&path, &[]).is_err());
+    assert!(!path.0.exists());
+    assert_eq!(fs::read(&side.0).unwrap(), b"existing");
+    let row = AddressRange {
+        from: v4(0),
+        to: v4(7),
+    };
+    let overlap = File::new();
+    assert!(matches!(
+        feed(&overlap, &[row, row]),
+        Err(Error::InvalidArgument(_))
+    ));
+    assert!(overlap.0.exists());
+    let other = File::new();
+    fs::write(&other.0, b"existing").unwrap();
+    assert!(feed(&other, &[]).is_err());
+    assert_eq!(fs::read(&other.0).unwrap(), b"existing");
+}

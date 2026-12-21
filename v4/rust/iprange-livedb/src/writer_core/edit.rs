@@ -233,11 +233,11 @@ impl<'a> WriterEdit<'a> {
     pub(crate) fn merge_feed(
         &mut self,
         member: MembershipHandle,
-        create: bool,
+        existing_index: Option<u32>,
         cancellation: &CancellationToken,
     ) -> Result<FeedMerge> {
         self.store
-            .merge_feed(&self.base, member, create, cancellation)
+            .merge_feed(&self.base, member, existing_index, cancellation)
     }
 
     pub(crate) fn begin_import_merge<K: IpKey>(

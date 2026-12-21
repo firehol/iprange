@@ -18,8 +18,13 @@ impl ClosePlan {
 }
 
 impl WriterCore {
-    pub(crate) fn prepare_close(&self) -> Result<ClosePlan> {
+    pub(crate) fn prepare_close(&mut self) -> Result<ClosePlan> {
         let physical_bytes = self.mapping.file().metadata()?.len();
+        if self.mapping.len() == 0 {
+            // A failed resize may have dropped the view before remapping.
+            self.mapping
+                .remap((2 * crate::contract::PAGE_SIZE) as u64)?;
+        }
         let selected =
             database_file::bootstrap_mapping(&self.mapping, physical_bytes, OpenMode::Writer)?;
         if selected.meta.database_id != self.base.meta.database_id {
@@ -56,6 +61,10 @@ impl WriterCore {
             ));
         }
         if length > committed_bytes {
+            if committed_bytes < self.base.committed_bytes {
+                // Close can observe a header whose sync reported an uncertain outcome.
+                self.mapping.sync_file()?;
+            }
             self.unproved_tail_end = Some(length);
             let physical_bytes = self.mapping.shrink_or_retain(committed_bytes)?;
             self.mapping.sync_file()?;

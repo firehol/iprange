@@ -19,7 +19,7 @@ pub(crate) struct CommitAttempt {
 pub(crate) enum PublishOutcome {
     BeforePublication(Error),
     OutcomeUnknown(Error),
-    Committed,
+    Committed(Option<Error>),
 }
 
 impl WriterCore {
@@ -77,7 +77,10 @@ impl WriterCore {
             .meta
             .page_count
             * PAGE_SIZE as u64;
-        let physical_bytes = match self.mapping.shrink_or_retain(committed_bytes) {
+        let physical_bytes = match self
+            .mapping
+            .shrink_or_retain(committed_bytes.max(self.base.committed_bytes))
+        {
             Ok(physical_bytes) => physical_bytes,
             Err(error) => return PublishOutcome::BeforePublication(error),
         };
@@ -122,6 +125,7 @@ impl WriterCore {
             return self.outcome_unknown(error);
         }
         crate::fault::crash("commit.after_meta_sync");
+        let previous_bytes = self.base.committed_bytes;
         self.base = Bootstrap {
             meta,
             selection: MetaSelection::ProvenCurrent,
@@ -131,7 +135,28 @@ impl WriterCore {
         };
         self.draft = None;
         self.unproved_tail_end = None;
-        PublishOutcome::Committed
+        if committed_bytes < physical_bytes && committed_bytes < previous_bytes {
+            crate::fault::crash("commit.before_tail_trim");
+            #[cfg(test)]
+            if crate::fault::trim_failure(false) {
+                return PublishOutcome::Committed(Some(Error::Io(std::io::Error::other(
+                    "injected truncate failure",
+                ))));
+            }
+            match self.mapping.shrink_or_retain(committed_bytes) {
+                Ok(length) => self.base.physical_bytes = length,
+                Err(error) => return PublishOutcome::Committed(Some(error)),
+            }
+            #[cfg(test)]
+            if crate::fault::trim_failure(true) {
+                self.mapping.unmap();
+                return PublishOutcome::Committed(Some(Error::Io(std::io::Error::other(
+                    "injected remap failure",
+                ))));
+            }
+            crate::fault::crash("commit.after_tail_trim");
+        }
+        PublishOutcome::Committed(None)
     }
 
     fn outcome_unknown(&mut self, error: Error) -> PublishOutcome {

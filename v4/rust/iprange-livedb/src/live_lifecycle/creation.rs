@@ -304,7 +304,7 @@ impl Attempt {
     }
 }
 
-fn validate_destination(path: &Path, reader_capacity: u32) -> Result<()> {
+pub(crate) fn validate_destination(path: &Path, reader_capacity: u32) -> Result<()> {
     if reader_capacity == 0 {
         return Err(Error::InvalidArgument(
             "reader capacity must be greater than zero",
