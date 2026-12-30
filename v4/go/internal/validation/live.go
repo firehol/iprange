@@ -64,6 +64,7 @@ func sweepLiveSelected(source *live.LiveSource, budget *ValidationBudget, check 
 	// Rust validation.rs:218 probe_source (validate_live_selected arm):
 	// the sweep runs inside the armed Source probe of the claimed live
 	// mapping.
+	ctx.counts = source.Counts
 	scanErr := source.Mapping().Probe(mapping.RoleSource, func() error {
 		if err := ctx.reserveAllocatorPages(); err != nil {
 			return err

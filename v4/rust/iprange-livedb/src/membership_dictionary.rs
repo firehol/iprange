@@ -17,7 +17,7 @@ use codec::{
 };
 use record::{encode as encode_record, find as find_record, read_record_words};
 
-pub(crate) use algebra::combine;
+pub(crate) use algebra::{combine, combine_operand, Operand};
 pub(crate) use record::read_words;
 pub(crate) fn word_count<S: Store>(store: &S, root: u32, id: u32) -> Result<u32> {
     Ok(find_record(store, root, id)?
@@ -118,11 +118,38 @@ pub(crate) fn intern_added_bit<S: RetiringStore>(
     intern_inner(store, state, &source)
 }
 
+pub(crate) fn stored_count<S: Store>(store: &S, root: u32, id: u32) -> Result<u64> {
+    Ok(find_record(store, root, id)?
+        .ok_or(Error::Corrupt("membership ID is missing"))?
+        .record
+        .refcount)
+}
+
 pub(crate) fn apply_delta<S: RetiringStore>(
     store: &mut S,
     state: &mut State,
     delta: Delta,
 ) -> Result<()> {
+    apply_effective_delta(store, state, delta, None)
+}
+
+pub(crate) fn apply_effective_delta<S: RetiringStore>(
+    store: &mut S,
+    state: &mut State,
+    delta: Delta,
+    current: Option<u64>,
+) -> Result<()> {
+    // A new, unused entry also carries a zero delta and must be removed.
+    if delta.change == 0 {
+        let found = find_record(store, state.id_root, delta.id)?
+            .ok_or(Error::Corrupt("membership ID is missing"))?;
+        if current.is_some() && found.record.refcount == 0 {
+            return Err(Error::Corrupt("owner override on new membership"));
+        }
+        if found.record.refcount != 0 {
+            return Ok(());
+        }
+    }
     crate::work::membership_lookup(1);
     let mut next_refcount = 0;
     let mut retired = RetiredPages::new();
@@ -133,7 +160,10 @@ pub(crate) fn apply_delta<S: RetiringStore>(
         REFCOUNT_OFFSET,
         &mut retired,
         |record| {
-            next_refcount = changed_refcount(record.refcount, delta.change)?;
+            if current.is_some() && record.refcount == 0 {
+                return Err(Error::Corrupt("owner override on new membership"));
+            }
+            next_refcount = changed_refcount(current.unwrap_or(record.refcount), delta.change)?;
             Ok(if next_refcount == 0 {
                 fixed_tree::LeafU64Mutation::Delete
             } else {
@@ -408,7 +438,7 @@ fn clear_used_id<S: RetiringStore>(store: &mut S, state: &mut State, id: u32) ->
     store.retire_pages(retired.as_slice())
 }
 
-fn changed_refcount(current: u64, change: i64) -> Result<u64> {
+pub(crate) fn changed_refcount(current: u64, change: i64) -> Result<u64> {
     if change >= 0 {
         current
             .checked_add(change as u64)

@@ -222,6 +222,16 @@ impl MetaV4 {
 
     fn encode_fields<D: PageSink + ?Sized>(&self, page: &mut D) -> Result<()> {
         page.fill(0);
+        self.write_fields(page)
+    }
+
+    pub(crate) fn encode_close_fields(&self, page: &mut PageMut<'_>) -> Result<()> {
+        page.fill(0);
+        page.write(256, crate::close_proof::MARK)?;
+        self.write_fields(page)
+    }
+
+    fn write_fields<D: PageSink + ?Sized>(&self, page: &mut D) -> Result<()> {
         page.write(META_MAGIC_OFFSET, &META_MAGIC)?;
         page.put_u16(META_SIZE_OFFSET, META_SIZE)?;
         page.set_byte(PAGE_SHIFT_OFFSET, PAGE_SHIFT)?;
@@ -361,7 +371,11 @@ pub(crate) fn meta_fixed_values_valid<S: ByteSource>(page: S) -> bool {
 pub(crate) fn meta_reserved_zero<S: ByteSource>(page: S) -> bool {
     page.all_zero(RESERVED_HEADER_OFFSET, RESERVED_HEADER_LEN)
         && page.all_zero(RESERVED_BODY_OFFSET, META_CRC_OFFSET - RESERVED_BODY_OFFSET)
-        && page.all_zero(META_SIZE as usize, PAGE_SIZE - META_SIZE as usize)
+        && if crate::close_proof::marked(page) {
+            crate::owner_counts::valid(page)
+        } else {
+            page.all_zero(META_SIZE as usize, PAGE_SIZE - META_SIZE as usize)
+        }
 }
 
 pub(crate) fn meta_checksum_valid<S: ByteSource>(page: S) -> bool {

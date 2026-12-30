@@ -292,18 +292,16 @@ mod platform {
         creator_only: bool,
     ) -> std::result::Result<construction::Construction, Box<construction::Failure>> {
         match meta.value_kind {
-            ValueKind::Direct => {
-                direct_build::construct_following(
-                    mapping,
-                    meta,
-                    builder,
-                    budget,
-                    cancellation,
-                    sink,
-                    creator_only,
-                )
-                .map_err(Box::new)
-            }
+            ValueKind::Direct => direct_build::construct_following(
+                mapping,
+                meta,
+                builder,
+                budget,
+                cancellation,
+                sink,
+                creator_only,
+            )
+            .map_err(Box::new),
             ValueKind::Membership => membership_build::construct_following(
                 mapping,
                 meta,

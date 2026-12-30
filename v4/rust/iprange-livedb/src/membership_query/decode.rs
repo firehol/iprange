@@ -89,7 +89,8 @@ impl Scratch {
     ) -> Result<()> {
         crate::work::membership_decode(1);
         let word_count = view.word_count()?;
-        if scope.selected_word_count.saturating_mul(4) < word_count as usize {
+        // Whole-catalog queries must also reject bits in otherwise inactive words.
+        if !scope.all_catalog && scope.selected_word_count.saturating_mul(4) < word_count as usize {
             self.decode_selected(view, scope, word_count, cancellation)
         } else {
             self.decode_all(view, scope, word_count, cancellation)

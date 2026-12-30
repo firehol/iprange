@@ -47,7 +47,7 @@ impl WriterCore {
             self.budget,
             draft,
         );
-        store.prepare_with_checkpoint(&mut || cancellation.check())
+        store.prepare_close(&mut || cancellation.check())
     }
 
     pub(crate) fn require_draft_length(&self) -> Result<()> {
@@ -84,17 +84,21 @@ impl WriterCore {
             Ok(physical_bytes) => physical_bytes,
             Err(error) => return PublishOutcome::BeforePublication(error),
         };
-        let data_offset = (2 * PAGE_SIZE) as u64;
-        if committed_bytes > data_offset {
-            if let Err(error) = self
-                .mapping
-                .flush_range(data_offset, committed_bytes - data_offset)
-            {
+        // Linux fsync covers the shared mapping and file growth together.
+        #[cfg(not(target_os = "linux"))]
+        {
+            let data_offset = (2 * PAGE_SIZE) as u64;
+            if committed_bytes > data_offset {
+                if let Err(error) = self
+                    .mapping
+                    .flush_range(data_offset, committed_bytes - data_offset)
+                {
+                    return PublishOutcome::BeforePublication(error);
+                }
+            }
+            if let Err(error) = self.mapping.sync_file() {
                 return PublishOutcome::BeforePublication(error);
             }
-        }
-        if let Err(error) = self.mapping.sync_file() {
-            return PublishOutcome::BeforePublication(error);
         }
         crate::fault::crash("commit.after_private_sync");
         if let Err(error) = cancellation.check() {
@@ -110,11 +114,18 @@ impl WriterCore {
         let encoded = self
             .mapping
             .page_mut(u32::from(target_page), meta.page_count)
-            .and_then(|page| meta.encode_mapped(page));
+            .and_then(|page| {
+                self.draft
+                    .as_ref()
+                    .expect("prepared draft")
+                    .proof
+                    .encode(meta, page)
+            });
         if let Err(error) = encoded {
             return self.outcome_unknown(error);
         }
         crate::fault::crash("commit.after_meta_write");
+        #[cfg(not(target_os = "linux"))]
         if let Err(error) = self
             .mapping
             .flush_page(u32::from(target_page), meta.page_count)

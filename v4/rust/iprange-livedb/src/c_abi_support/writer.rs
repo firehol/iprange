@@ -55,6 +55,10 @@ enum ExactDirectInput {
 }
 
 impl Writer {
+    pub fn require_healthy(&self) -> Result<()> {
+        self.inner.require_healthy()
+    }
+
     pub fn address_family(&self) -> AddressFamily {
         self.inner.address_family()
     }
@@ -709,6 +713,9 @@ impl Writer {
     }
 
     pub fn abort_source_failure(&mut self, cause: Error) -> Error {
+        if let Err(state) = self.require_healthy() {
+            return state;
+        }
         self.operation = Operation::Clean;
         self.inner.abort_after(cause)
     }

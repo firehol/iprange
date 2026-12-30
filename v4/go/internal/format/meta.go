@@ -92,9 +92,14 @@ func ParseIdentity(page []byte) (Meta, bool) {
 			return m, false
 		}
 	}
-	// Bytes [256,4096) MUST be zero (section 4.1); CRC bytes [252,256) do
-	// not participate in identity.
-	for _, b := range page[256:] {
+	start := 256
+	if HasProof(page) {
+		if !validCounts(page) {
+			return m, false
+		}
+		start = PageSize
+	}
+	for _, b := range page[start:] {
 		if b != 0 {
 			return m, false
 		}

@@ -39,7 +39,9 @@ pub(crate) fn create_following(
         })?;
     }
     let created = match policy {
-        PublicationPolicy::FailIfExists => CreatedOutput::create_absent_following(path, creator_only),
+        PublicationPolicy::FailIfExists => {
+            CreatedOutput::create_absent_following(path, creator_only)
+        }
         PublicationPolicy::ReplaceExisting | PublicationPolicy::ReplaceExistingNoRollback => {
             CreatedOutput::create_following(path, creator_only)
         }

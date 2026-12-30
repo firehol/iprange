@@ -11,7 +11,9 @@ use super::super::framing::RESPONSE_OBJECT_LIMIT;
 use super::super::schema::RequestId;
 use super::super::session::SessionState;
 use super::super::state::{CursorKind, CursorPoint, CursorValue, CursorView, ReaderValue};
-use super::reader::{bounded_result, exact_object, exact_object_opt, parse_address, sdk, validate_handle};
+use super::reader::{
+    bounded_result, exact_object, exact_object_opt, parse_address, sdk, validate_handle,
+};
 
 pub const CURSOR_LIMIT: usize = 64;
 
@@ -743,11 +745,7 @@ fn cursor_base(state: &SessionState, method: &str, field: &str) -> Result<usize,
     response_base(state, method, field).map_err(|()| limit_error())
 }
 
-fn response_base(
-    state: &SessionState,
-    method: &str,
-    field: &str,
-) -> Result<usize, ()> {
+fn response_base(state: &SessionState, method: &str, field: &str) -> Result<usize, ()> {
     let id = state
         .active_request_id
         .as_ref()
@@ -766,7 +764,9 @@ fn response_base(
 }
 
 fn schema_complete_size(complete: &Value) -> Option<usize> {
-    super::super::schema::encode_response_object(complete).ok().map(|s| s.len())
+    super::super::schema::encode_response_object(complete)
+        .ok()
+        .map(|s| s.len())
 }
 
 fn fits_next_item(base: usize, items: &[Value], item: &Value) -> bool {
@@ -918,10 +918,13 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn immutable_membership(label: &str) -> PathBuf {
-        immutable_membership_ranges(label, &[AddressRange {
-            from: Ipv4Key(1),
-            to: Ipv4Key(9),
-        }])
+        immutable_membership_ranges(
+            label,
+            &[AddressRange {
+                from: Ipv4Key(1),
+                to: Ipv4Key(9),
+            }],
+        )
     }
 
     fn immutable_membership_ranges(label: &str, ranges: &[AddressRange<Ipv4Key>]) -> PathBuf {
@@ -1056,8 +1059,8 @@ mod tests {
             ValueTag::new(b"feeds-paging").unwrap(),
             2,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 2 * 1024 * 1024,
@@ -1103,8 +1106,8 @@ mod tests {
             ValueTag::new(b"cursor-struct").unwrap(),
             2,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 2 * 1024 * 1024,
@@ -1114,9 +1117,15 @@ mod tests {
         };
         let mut writer = LiveWriter::open(&main, budget, &token).unwrap();
         let mut transaction = writer.begin_structured_transaction(&token).unwrap();
-        let feed_a = transaction.ensure_feed(FeedName::new("feed-a").unwrap()).unwrap();
-        let feed_b = transaction.ensure_feed(FeedName::new("feed-b").unwrap()).unwrap();
-        let feed_c = transaction.ensure_feed(FeedName::new("feed-c").unwrap()).unwrap();
+        let feed_a = transaction
+            .ensure_feed(FeedName::new("feed-a").unwrap())
+            .unwrap();
+        let feed_b = transaction
+            .ensure_feed(FeedName::new("feed-b").unwrap())
+            .unwrap();
+        let feed_c = transaction
+            .ensure_feed(FeedName::new("feed-c").unwrap())
+            .unwrap();
         let empty = transaction.empty_membership().unwrap();
         let membership_ab = transaction.add_feed(empty, feed_a).unwrap();
         let membership_ab = transaction.add_feed(membership_ab, feed_b).unwrap();
@@ -1309,15 +1318,13 @@ mod tests {
             state.resources.closed_cursors.len()
         );
         // The oldest tombstones were evicted and answer as unknown.
-        let error =
-            feeds_next(&mut state, serde_json::json!({"cursor": closed[0]})).unwrap_err();
+        let error = feeds_next(&mut state, serde_json::json!({"cursor": closed[0]})).unwrap_err();
         assert_eq!(
             (error.code, error.outcome),
             ("cursor_not_found", "not_started")
         );
         // A retained tombstone still answers as closed.
-        let error =
-            feeds_next(&mut state, serde_json::json!({"cursor": closed[9]})).unwrap_err();
+        let error = feeds_next(&mut state, serde_json::json!({"cursor": closed[9]})).unwrap_err();
         assert_eq!(
             (error.code, error.outcome),
             ("cursor_closed", "not_started")

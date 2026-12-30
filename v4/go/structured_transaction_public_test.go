@@ -181,6 +181,7 @@ func TestPublicStructuredTransactionAbortDedupReleaseReuseCleanGraph(t *testing.
 	// the prepare drain deletes the dictionary record, so the following
 	// commit passes the entry-count invariant with an empty range tree
 	// (Rust structure_entry_count <= range_record_count).
+	w = openTestGeneration(t, path)
 	tx, err = w.BeginStructuredTransaction(cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -194,6 +195,7 @@ func TestPublicStructuredTransactionAbortDedupReleaseReuseCleanGraph(t *testing.
 
 	// The released structure id is the lowest free id again; the fresh
 	// record covers [40,49] while [0,29] stays empty.
+	w = openTestGeneration(t, path)
 	tx, err = w.BeginStructuredTransaction(cancellation)
 	if err != nil {
 		t.Fatal(err)

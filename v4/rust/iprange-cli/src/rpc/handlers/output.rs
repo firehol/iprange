@@ -73,12 +73,13 @@ pub(crate) struct SourceIdentities {
 /// it exists (the sidecar is derived lexically like Go; a reserved
 /// main name still derives a sidecar component).
 pub(crate) fn sidecar_identity(main: &Path) -> Option<FileIdentity> {
-    iprange_livedb::sidecar_path(main)
-        .ok()
-        .and_then(|sidecar| {
-            iprange_livedb::identity(&sidecar)
-                .map(|(dev, ino)| FileIdentity { path: sidecar, dev, ino })
+    iprange_livedb::sidecar_path(main).ok().and_then(|sidecar| {
+        iprange_livedb::identity(&sidecar).map(|(dev, ino)| FileIdentity {
+            path: sidecar,
+            dev,
+            ino,
         })
+    })
 }
 
 /// Lexical normalization of a canonicalized prefix plus a re-appended
@@ -433,7 +434,10 @@ fn windows_strip_extended(path: PathBuf) -> PathBuf {
             // after the prefix must never panic the worker with a
             // byte-index fault (wave-19.15 operations P0); a non-ASCII
             // head is not a UNC spelling.
-            if rest.get(..4).is_some_and(|head| head.eq_ignore_ascii_case("unc\\")) {
+            if rest
+                .get(..4)
+                .is_some_and(|head| head.eq_ignore_ascii_case("unc\\"))
+            {
                 let mut out = String::with_capacity(rest.len() + 2);
                 out.push('\\');
                 out.push('\\');
@@ -464,22 +468,38 @@ mod windows_strip_extended_tests {
     #[test]
     fn strip_extended_literals() {
         for (input, want) in [
-            ("\\\\?\\C:\\review\\db.iprange.readers",
-             "C:\\review\\db.iprange.readers"),
-            ("\\\\.\\C:\\review\\db.iprange.readers",
-             "C:\\review\\db.iprange.readers"),
-            ("\\??\\C:\\review\\db.iprange.readers",
-             "C:\\review\\db.iprange.readers"),
-            ("\\\\?\\UNC\\server\\share\\db.iprange.readers",
-             "\\\\server\\share\\db.iprange.readers"),
-            ("\\\\.\\UNC\\server\\share\\db.iprange.readers",
-             "\\\\server\\share\\db.iprange.readers"),
-            ("\\??\\UNC\\server\\share\\db.iprange.readers",
-             "\\\\server\\share\\db.iprange.readers"),
-            ("C:\\review\\db.iprange.readers",
-             "C:\\review\\db.iprange.readers"),
-            ("\\\\server\\share\\db.iprange.readers",
-             "\\\\server\\share\\db.iprange.readers"),
+            (
+                "\\\\?\\C:\\review\\db.iprange.readers",
+                "C:\\review\\db.iprange.readers",
+            ),
+            (
+                "\\\\.\\C:\\review\\db.iprange.readers",
+                "C:\\review\\db.iprange.readers",
+            ),
+            (
+                "\\??\\C:\\review\\db.iprange.readers",
+                "C:\\review\\db.iprange.readers",
+            ),
+            (
+                "\\\\?\\UNC\\server\\share\\db.iprange.readers",
+                "\\\\server\\share\\db.iprange.readers",
+            ),
+            (
+                "\\\\.\\UNC\\server\\share\\db.iprange.readers",
+                "\\\\server\\share\\db.iprange.readers",
+            ),
+            (
+                "\\??\\UNC\\server\\share\\db.iprange.readers",
+                "\\\\server\\share\\db.iprange.readers",
+            ),
+            (
+                "C:\\review\\db.iprange.readers",
+                "C:\\review\\db.iprange.readers",
+            ),
+            (
+                "\\\\server\\share\\db.iprange.readers",
+                "\\\\server\\share\\db.iprange.readers",
+            ),
         ] {
             let got = windows_strip_extended(PathBuf::from(input))
                 .to_string_lossy()
@@ -532,8 +552,10 @@ pub(crate) fn refuse_output_over_source(
 ) -> Result<(), HandlerError> {
     // Pathname identity: two spellings of the same eventual file
     // (absolute vs relative, symlinked parents, `.`/`..` decorations).
-    let same_pathname =
-        same_canonical(&canonical_absolute(destination), &canonical_absolute(&source.path));
+    let same_pathname = same_canonical(
+        &canonical_absolute(destination),
+        &canonical_absolute(&source.path),
+    );
     let destination_identity = file_identity(destination);
     // File identity: the destination is the same FILE that backs the
     // source even after the source pathname was renamed or hard-linked
@@ -995,8 +1017,8 @@ mod tests {
             // round 19.14 astra parity finding): "\\?\C:\...\db.bin.readers"
             // names the same file as the ordinary sidecar path and
             // must be refused.
-            let verbatim = PathBuf::from(format!("\\\\?\\{}", dir.display()))
-                .join("db.bin.readers");
+            let verbatim =
+                PathBuf::from(format!("\\\\?\\{}", dir.display())).join("db.bin.readers");
             if refuse_output_over_source(&verbatim, &identity, None).is_ok() {
                 return Err(format!(
                     "verbatim destination {:?} naming the absent sidecar accepted",
@@ -1020,10 +1042,7 @@ mod tests {
                 PathBuf::from("\\db.bin.readers"),
             ] {
                 if refuse_output_over_source(&destination, &identity, None).is_err() {
-                    return Err(format!(
-                        "distinct destination {:?} refused",
-                        destination
-                    ));
+                    return Err(format!("distinct destination {:?} refused", destination));
                 }
             }
             Ok(())
@@ -1076,14 +1095,22 @@ mod tests {
                 .join("db.bin.readers"),
             PathBuf::from(format!("\\\\127.0.0.1\\{drive}${}", relative.display()))
                 .join("db.bin.readers"),
-            PathBuf::from(format!("\\\\?\\UNC\\localhost\\{drive}${}", relative.display()))
-                .join("db.bin.readers"),
-            PathBuf::from(format!("\\??\\UNC\\localhost\\{drive}${}", relative.display()))
-                .join("db.bin.readers"),
+            PathBuf::from(format!(
+                "\\\\?\\UNC\\localhost\\{drive}${}",
+                relative.display()
+            ))
+            .join("db.bin.readers"),
+            PathBuf::from(format!(
+                "\\??\\UNC\\localhost\\{drive}${}",
+                relative.display()
+            ))
+            .join("db.bin.readers"),
         ];
         for destination in cross_family {
             if refuse_output_over_source(&destination, &identity, None).is_ok() {
-                panic!("cross-family destination {destination:?} naming the absent sidecar accepted");
+                panic!(
+                    "cross-family destination {destination:?} naming the absent sidecar accepted"
+                );
             }
         }
 
@@ -1097,7 +1124,10 @@ mod tests {
         fs::create_dir(&other).unwrap();
         let other_unc = PathBuf::from(format!(
             "\\\\localhost\\{drive}${}",
-            other.strip_prefix(Path::new(&format!("{drive}:"))).unwrap().display()
+            other
+                .strip_prefix(Path::new(&format!("{drive}:")))
+                .unwrap()
+                .display()
         ))
         .join("db.bin.readers");
         assert!(
@@ -1109,11 +1139,8 @@ mod tests {
         // the same-ancestor arm's suffix comparison is the
         // distinguishing guard when both spellings share the deepest
         // existing ancestor directory.
-        let other_name = PathBuf::from(format!(
-            "\\\\localhost\\{drive}${}",
-            relative.display()
-        ))
-        .join("other.bin.readers");
+        let other_name = PathBuf::from(format!("\\\\localhost\\{drive}${}", relative.display()))
+            .join("other.bin.readers");
         assert!(
             refuse_output_over_source(&other_name, &identity, None).is_ok(),
             "distinct loopback-UNC destination in the source directory was refused: {other_name:?}"
@@ -1213,8 +1240,7 @@ mod tests {
                 relative.display()
             )),
         ] {
-            if refuse_output_over_source(&destination, &identity, Some(&sidecar_identity))
-                .is_err()
+            if refuse_output_over_source(&destination, &identity, Some(&sidecar_identity)).is_err()
             {
                 panic!("distinct verbatim UNC destination {destination:?} refused");
             }
@@ -1278,10 +1304,7 @@ mod tests {
             );
         }
         for up in 0x10D50..=0x10D65 {
-            let a = format!(
-                "C:\\review\\db_{}.readers",
-                char::from_u32(up).unwrap()
-            );
+            let a = format!("C:\\review\\db_{}.readers", char::from_u32(up).unwrap());
             let b = format!(
                 "C:\\review\\DB_{}.READERS",
                 char::from_u32(up + 0x20).unwrap()
@@ -1292,10 +1315,7 @@ mod tests {
             );
         }
         for up in 0x16EA0..=0x16EB8 {
-            let a = format!(
-                "C:\\review\\db_{}.readers",
-                char::from_u32(up).unwrap()
-            );
+            let a = format!("C:\\review\\db_{}.readers", char::from_u32(up).unwrap());
             let b = format!(
                 "C:\\review\\DB_{}.READERS",
                 char::from_u32(up + 0x1B).unwrap()
@@ -1352,425 +1372,431 @@ mod tests {
             h ^= b as u64;
             h = h.wrapping_mul(0x100000001b3);
         }
-        assert_eq!(
-            h, 0x732bbe7ae850adfc,
-            "fold string corpus FNV-1a mismatch"
-        );
+        assert_eq!(h, 0x732bbe7ae850adfc, "fold string corpus FNV-1a mismatch");
     }
 }
 
-    #[test]
-    fn windows_unc_rewrite_mirrors_go_pin() {
-        // wave-19.18 parity P1-2, mirror of the Go pin
-        // TestWindowsUncProbeCaseFold (samefile_test.go): the
-        // verbatim-family UNC head rewrites to the ordinary UNC
-        // spelling before the ancestor walk, case-insensitively (the
-        // NT namespace resolves the head in any spelling case), and
-        // look-alike or non-UNC heads pass through unchanged.  The
-        // function is platform-independent (on POSIX it runs but no
-        // anchored spelling can begin with the prefix), so Linux CI
-        // compiles and runs this pin exactly like the Go one.
-        let rest = "localhost\\C$\\dir\\db.bin.readers";
-        for head in [r"\\?\UNC\", r"\??\UNC\"] {
-            for spelling in [
-                format!("{head}{rest}"),
-                format!("{}{rest}", head.to_lowercase()),
-                format!("{}{}", head.to_uppercase(), rest.to_uppercase()),
-            ] {
-                let want = format!("\\\\{}", &spelling[head.len()..]);
-                let got = windows_unc_rewrite(Path::new(&spelling))
-                    .into_owned()
-                    .to_string_lossy()
-                    .into_owned();
-                assert_eq!(got, want, "rewrite {spelling:?}");
-            }
-        }
+#[test]
+fn windows_unc_rewrite_mirrors_go_pin() {
+    // wave-19.18 parity P1-2, mirror of the Go pin
+    // TestWindowsUncProbeCaseFold (samefile_test.go): the
+    // verbatim-family UNC head rewrites to the ordinary UNC
+    // spelling before the ancestor walk, case-insensitively (the
+    // NT namespace resolves the head in any spelling case), and
+    // look-alike or non-UNC heads pass through unchanged.  The
+    // function is platform-independent (on POSIX it runs but no
+    // anchored spelling can begin with the prefix), so Linux CI
+    // compiles and runs this pin exactly like the Go one.
+    let rest = "localhost\\C$\\dir\\db.bin.readers";
+    for head in [r"\\?\UNC\", r"\??\UNC\"] {
         for spelling in [
-            r"\\?\UNCX\localhost\share", // look-alike head
-            r"\\?\UNC",                  // head without trailing separator
-            r"\??\UNC",
-            r"C:\Temp\plain.bin.readers",
-            r"\\server\share\dir", // ordinary UNC is never rewritten
-            r"relative\path",
-            "",
+            format!("{head}{rest}"),
+            format!("{}{rest}", head.to_lowercase()),
+            format!("{}{}", head.to_uppercase(), rest.to_uppercase()),
         ] {
-            let got = windows_unc_rewrite(Path::new(spelling))
+            let want = format!("\\\\{}", &spelling[head.len()..]);
+            let got = windows_unc_rewrite(Path::new(&spelling))
                 .into_owned()
                 .to_string_lossy()
                 .into_owned();
-            assert_eq!(got, spelling, "rewrite must not change {spelling:?}");
-        }
-        // The 8 divergent probe rows (report7.json F-traildot and
-        // G-trailspace x {nt_unc, nt_unc_lower, verbatim_unc,
-        // verbatim_unc_lower}, rust=allowed) fold to their ordinary
-        // UNC twins.
-        for (input, want) in [
-            (r"\\?\UNC\localhost\C$\Temp\parity\c020\db.iprange.readers..",
-             r"\\localhost\C$\Temp\parity\c020\db.iprange.readers.."),
-            (r"\\?\unc\localhost\c$\temp\parity\c021\db.iprange.readers..",
-             r"\\localhost\c$\temp\parity\c021\db.iprange.readers.."),
-            (r"\??\UNC\localhost\C$\Temp\parity\c023\db.iprange.readers ",
-             r"\\localhost\C$\Temp\parity\c023\db.iprange.readers "),
-            (r"\??\unc\localhost\c$\temp\parity\c024\db.iprange.readers ",
-             r"\\localhost\c$\temp\parity\c024\db.iprange.readers "),
-            (r"\\?\UNC\localhost\C$\Temp\parity\c036\db.iprange.readers ",
-             r"\\localhost\C$\Temp\parity\c036\db.iprange.readers "),
-            (r"\\?\unc\localhost\c$\temp\parity\c037\db.iprange.readers ",
-             r"\\localhost\c$\temp\parity\c037\db.iprange.readers "),
-            (r"\??\UNC\localhost\C$\Temp\parity\c033\db.iprange.readers ",
-             r"\\localhost\C$\Temp\parity\c033\db.iprange.readers "),
-            (r"\??\unc\localhost\c$\temp\parity\c034\db.iprange.readers ",
-             r"\\localhost\c$\temp\parity\c034\db.iprange.readers "),
-        ] {
-            let got = windows_unc_rewrite(Path::new(input))
-                .into_owned()
-                .to_string_lossy()
-                .into_owned();
-            assert_eq!(got, want, "rewrite {input:?}");
-        }
-        // A multi-byte head directly after the prefix must not panic
-        // (byte-index safety, wave-19.15 operations P0 class) and
-        // must pass through unchanged.
-        for input in [
-            "\\\\?\\abc\u{00e9}\\db.iprange.readers",
-            "\\??\\abc\u{00e9}\\db.iprange.readers",
-        ] {
-            let got = windows_unc_rewrite(Path::new(input))
-                .into_owned()
-                .to_string_lossy()
-                .into_owned();
-            assert_eq!(got, input, "non-UNC head must pass through: {input:?}");
+            assert_eq!(got, want, "rewrite {spelling:?}");
         }
     }
-    #[test]
-    fn canonical_absolute_normalizes_decorated_spellings() {
-        // Wave 19.4 parity with the Go engine: a trailing separator
-        // and a non-existent-ancestor ".." spelling resolve to the
-        // same canonical identity as the plain path, so both engines
-        // refuse those destinations preflight instead of failing late
-        // at the output rename.
-        let dir = std::env::temp_dir().join(format!(
-            "iprange-canon-w19-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("db.iprange");
-        fs::write(&source, b"source").unwrap();
-        for spelling in [
-            source.to_string_lossy().to_string() + "/",
-            dir.join("nosuch").join("..").join("db.iprange")
-                .to_string_lossy()
-                .to_string(),
-        ] {
-            assert_eq!(
-                canonical_absolute(Path::new(&spelling)),
-                canonical_absolute(&source),
-                "spelling {spelling}"
-            );
-        }
-        let other = dir.join("other.iprange");
-        assert_ne!(
-            canonical_absolute(&dir.join("nosuch").join("..").join("other.iprange")),
-            canonical_absolute(&source)
-        );
-        assert_eq!(
-            canonical_absolute(&dir.join("nosuch").join("..").join("other.iprange")),
-            canonical_absolute(&other)
-        );
-        let _ = fs::remove_dir_all(&dir);
+    for spelling in [
+        r"\\?\UNCX\localhost\share", // look-alike head
+        r"\\?\UNC",                  // head without trailing separator
+        r"\??\UNC",
+        r"C:\Temp\plain.bin.readers",
+        r"\\server\share\dir", // ordinary UNC is never rewritten
+        r"relative\path",
+        "",
+    ] {
+        let got = windows_unc_rewrite(Path::new(spelling))
+            .into_owned()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(got, spelling, "rewrite must not change {spelling:?}");
     }
-
-    #[test]
-    fn refuse_output_over_source_uses_file_identity_after_rename() {
-        // The wave-19.4 P1 repair: the guard must recognize the same
-        // FILE through a rename (the identity captured at open), not
-        // only the same pathname.
-        let dir = std::env::temp_dir().join(format!(
-            "iprange-refuse-w19-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("db.iprange");
-        fs::write(&source, b"source").unwrap();
-        let identity = file_identity(&source).expect("identity");
-        let renamed = dir.join("db.bak");
-        fs::rename(&source, &renamed).unwrap();
-        let error = refuse_output_over_source(&renamed, &identity, None).unwrap_err();
-        assert_eq!(error.code, "invalid_argument");
-        assert_eq!(error.outcome, "not_started");
-        assert_eq!(
-            error.message,
-            "destination must differ from the source database"
-        );
-        // A hard-link alias of the same file is refused too.
-        fs::rename(&renamed, &source).unwrap();
-        let alias = dir.join("db-alias.iprange");
-        if fs::hard_link(&source, &alias).is_ok() {
-            assert!(refuse_output_over_source(&alias, &identity, None).is_err());
-            let _ = fs::remove_file(&alias);
-        }
-        let other = dir.join("other.iprange");
-        fs::write(&other, b"other").unwrap();
-        assert!(refuse_output_over_source(&other, &identity, None).is_ok());
-        let _ = fs::remove_dir_all(&dir);
+    // The 8 divergent probe rows (report7.json F-traildot and
+    // G-trailspace x {nt_unc, nt_unc_lower, verbatim_unc,
+    // verbatim_unc_lower}, rust=allowed) fold to their ordinary
+    // UNC twins.
+    for (input, want) in [
+        (
+            r"\\?\UNC\localhost\C$\Temp\parity\c020\db.iprange.readers..",
+            r"\\localhost\C$\Temp\parity\c020\db.iprange.readers..",
+        ),
+        (
+            r"\\?\unc\localhost\c$\temp\parity\c021\db.iprange.readers..",
+            r"\\localhost\c$\temp\parity\c021\db.iprange.readers..",
+        ),
+        (
+            r"\??\UNC\localhost\C$\Temp\parity\c023\db.iprange.readers ",
+            r"\\localhost\C$\Temp\parity\c023\db.iprange.readers ",
+        ),
+        (
+            r"\??\unc\localhost\c$\temp\parity\c024\db.iprange.readers ",
+            r"\\localhost\c$\temp\parity\c024\db.iprange.readers ",
+        ),
+        (
+            r"\\?\UNC\localhost\C$\Temp\parity\c036\db.iprange.readers ",
+            r"\\localhost\C$\Temp\parity\c036\db.iprange.readers ",
+        ),
+        (
+            r"\\?\unc\localhost\c$\temp\parity\c037\db.iprange.readers ",
+            r"\\localhost\c$\temp\parity\c037\db.iprange.readers ",
+        ),
+        (
+            r"\??\UNC\localhost\C$\Temp\parity\c033\db.iprange.readers ",
+            r"\\localhost\C$\Temp\parity\c033\db.iprange.readers ",
+        ),
+        (
+            r"\??\unc\localhost\c$\temp\parity\c034\db.iprange.readers ",
+            r"\\localhost\c$\temp\parity\c034\db.iprange.readers ",
+        ),
+    ] {
+        let got = windows_unc_rewrite(Path::new(input))
+            .into_owned()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(got, want, "rewrite {input:?}");
     }
-
-    #[test]
-    fn refuse_output_over_source_refuses_the_source_sidecar() {
-        // The wave-19.5 P1 repair: a live database's reader-coordination
-        // sidecar (<main>.readers) is a distinct file that records
-        // reader state; publishing output over it destroys the source's
-        // readability, so the guard refuses the sidecar pathname, its
-        // decorated spellings, and a hard-link alias of the sidecar
-        // FILE, while a genuinely distinct file is accepted.
-        let dir = std::env::temp_dir().join(format!(
-            "iprange-refuse-sidecar-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("db.iprange");
-        fs::write(&source, b"source").unwrap();
-        let sidecar = iprange_livedb::sidecar_path(&source).expect("sidecar path");
-        assert!(sidecar != source);
-        // Both files exist, exactly like an open live database.
-        fs::write(&sidecar, b"readers").unwrap();
-        let identity = file_identity(&source).expect("identity");
-        let sidecar_id = file_identity(&sidecar).expect("sidecar identity");
-        for destination in [
-            sidecar.clone(),
-            dir.join("sub").join("..").join("db.iprange.readers"),
-        ] {
-            let error = refuse_output_over_source(&destination, &identity, Some(&sidecar_id))
-                .unwrap_err();
-            assert_eq!(error.code, "invalid_argument");
-            assert_eq!(error.outcome, "not_started");
-            assert_eq!(
-                error.message,
-                "destination must differ from the source database"
-            );
-        }
-        // A hard-link alias of the sidecar file is refused through the
-        // file-identity arm even though its pathname differs.
-        let alias = dir.join("sidecar-alias.iprange");
-        if fs::hard_link(&sidecar, &alias).is_ok() {
-            assert!(refuse_output_over_source(&alias, &identity, Some(&sidecar_id)).is_err());
-            let _ = fs::remove_file(&alias);
-        }
-        // A distinct file stays accepted.  This assertion runs BEFORE
-        // the sidecar is renamed and unlinked: a fresh file created
-        // after the sidecar inode was freed can reuse that exact inode
-        // on common filesystems, which would make the captured-identity
-        // comparison refuse it and the test nondeterministic (tester
-        // role wave-19.6 determinism finding).
-        let other = dir.join("other.iprange");
-        fs::write(&other, b"other").unwrap();
-        assert!(refuse_output_over_source(&other, &identity, Some(&sidecar_id)).is_ok());
-
-        // A RENAMED sidecar keeps its captured identity: a destination
-        // at the renamed path is refused through the file-identity arm
-        // (tester role wave-19.6, mirroring the renamed-main arm).  An
-        // ephemeral guard without the captured identity accepts the
-        // renamed pathname because a fresh stat no longer matches it;
-        // the wave-19.6 record documents this handle-vs-preflight
-        // distinction.
-        let renamed = dir.join("db.iprange.readers.old");
-        fs::rename(&sidecar, &renamed).unwrap();
-        let error = refuse_output_over_source(&renamed, &identity, Some(&sidecar_id)).unwrap_err();
-        assert_eq!(
-            (error.code, error.outcome, error.message.as_str()),
-            (
-                "invalid_argument",
-                "not_started",
-                "destination must differ from the source database",
-            )
-        );
-        assert!(refuse_output_over_source(&renamed, &identity, None).is_ok());
-        let _ = fs::remove_dir_all(&dir);
+    // A multi-byte head directly after the prefix must not panic
+    // (byte-index safety, wave-19.15 operations P0 class) and
+    // must pass through unchanged.
+    for input in [
+        "\\\\?\\abc\u{00e9}\\db.iprange.readers",
+        "\\??\\abc\u{00e9}\\db.iprange.readers",
+    ] {
+        let got = windows_unc_rewrite(Path::new(input))
+            .into_owned()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(got, input, "non-UNC head must pass through: {input:?}");
     }
-
-    #[test]
-    fn refuse_output_over_source_derives_the_sidecar_lexically_for_reserved_names() {
-        // Parity finding wave-19.6: the sidecar derivation must be
-        // purely lexical (Go pathname.FileName/WithFileName parity), so
-        // a reserved-name source such as `x.readers` derives
-        // `x.readers.readers` and the guard refuses that destination
-        // preflight with the canonical shape instead of unarming the
-        // sidecar arm and failing later at the SDK open with a
-        // different machine-contract outcome.
-        let dir = std::env::temp_dir().join(format!(
-            "iprange-refuse-reserved-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("x.readers");
-        fs::write(&source, b"coordination").unwrap();
-        let identity = file_identity(&source).expect("identity");
-        let sidecar = iprange_livedb::sidecar_path(&source).expect("sidecar path");
-        assert_eq!(sidecar.file_name().unwrap(), "x.readers.readers");
-        let error = refuse_output_over_source(&sidecar, &identity, None).unwrap_err();
-        assert_eq!(error.code, "invalid_argument");
-        assert_eq!(error.outcome, "not_started");
-        assert_eq!(
-            error.message,
-            "destination must differ from the source database"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn canonical_absolute_resolves_parent_dotdot_through_symlinked_ancestors() {
-        // Wave 19 round 19.8 parity with the Go engine: ".." must be
-        // resolved with symlink semantics against the deepest existing
-        // ancestor ("<link>/.." pops the link TARGET's parent), not
-        // folded lexically before symlinks are followed, so a
-        // decorated spelling of the source still compares equal and
-        // the same-source guard refuses it.
-        let outer = std::env::temp_dir().join(format!(
-            "iprange-canon-dotdot-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let deeper = std::env::temp_dir().join(format!(
-            "iprange-canon-dotdot-target-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&outer).unwrap();
-        fs::create_dir_all(&deeper).unwrap();
-        if make_symlink(&deeper, &outer.join("link")).is_err() {
-            let _ = fs::remove_dir_all(&outer);
-            let _ = fs::remove_dir_all(&deeper);
-            return; // platforms without symlink permission cannot test
-        }
-        let source = deeper.join("db.iprange");
-        fs::write(&source, b"source").unwrap();
-        let spelling = outer
-            .join("link")
+}
+#[test]
+fn canonical_absolute_normalizes_decorated_spellings() {
+    // Wave 19.4 parity with the Go engine: a trailing separator
+    // and a non-existent-ancestor ".." spelling resolve to the
+    // same canonical identity as the plain path, so both engines
+    // refuse those destinations preflight instead of failing late
+    // at the output rename.
+    let dir = std::env::temp_dir().join(format!("iprange-canon-w19-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("db.iprange");
+    fs::write(&source, b"source").unwrap();
+    for spelling in [
+        source.to_string_lossy().to_string() + "/",
+        dir.join("nosuch")
             .join("..")
-            .join(deeper.file_name().unwrap())
-            .join("db.iprange");
+            .join("db.iprange")
+            .to_string_lossy()
+            .to_string(),
+    ] {
         assert_eq!(
-            canonical_absolute(&spelling),
+            canonical_absolute(Path::new(&spelling)),
             canonical_absolute(&source),
-            "spelling {}",
-            spelling.display()
+            "spelling {spelling}"
         );
-        let identity = file_identity(&source).expect("identity");
-        let error = refuse_output_over_source(&spelling, &identity, None).unwrap_err();
+    }
+    let other = dir.join("other.iprange");
+    assert_ne!(
+        canonical_absolute(&dir.join("nosuch").join("..").join("other.iprange")),
+        canonical_absolute(&source)
+    );
+    assert_eq!(
+        canonical_absolute(&dir.join("nosuch").join("..").join("other.iprange")),
+        canonical_absolute(&other)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refuse_output_over_source_uses_file_identity_after_rename() {
+    // The wave-19.4 P1 repair: the guard must recognize the same
+    // FILE through a rename (the identity captured at open), not
+    // only the same pathname.
+    let dir = std::env::temp_dir().join(format!("iprange-refuse-w19-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("db.iprange");
+    fs::write(&source, b"source").unwrap();
+    let identity = file_identity(&source).expect("identity");
+    let renamed = dir.join("db.bak");
+    fs::rename(&source, &renamed).unwrap();
+    let error = refuse_output_over_source(&renamed, &identity, None).unwrap_err();
+    assert_eq!(error.code, "invalid_argument");
+    assert_eq!(error.outcome, "not_started");
+    assert_eq!(
+        error.message,
+        "destination must differ from the source database"
+    );
+    // A hard-link alias of the same file is refused too.
+    fs::rename(&renamed, &source).unwrap();
+    let alias = dir.join("db-alias.iprange");
+    if fs::hard_link(&source, &alias).is_ok() {
+        assert!(refuse_output_over_source(&alias, &identity, None).is_err());
+        let _ = fs::remove_file(&alias);
+    }
+    let other = dir.join("other.iprange");
+    fs::write(&other, b"other").unwrap();
+    assert!(refuse_output_over_source(&other, &identity, None).is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refuse_output_over_source_refuses_the_source_sidecar() {
+    // The wave-19.5 P1 repair: a live database's reader-coordination
+    // sidecar (<main>.readers) is a distinct file that records
+    // reader state; publishing output over it destroys the source's
+    // readability, so the guard refuses the sidecar pathname, its
+    // decorated spellings, and a hard-link alias of the sidecar
+    // FILE, while a genuinely distinct file is accepted.
+    let dir = std::env::temp_dir().join(format!("iprange-refuse-sidecar-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("db.iprange");
+    fs::write(&source, b"source").unwrap();
+    let sidecar = iprange_livedb::sidecar_path(&source).expect("sidecar path");
+    assert!(sidecar != source);
+    // Both files exist, exactly like an open live database.
+    fs::write(&sidecar, b"readers").unwrap();
+    let identity = file_identity(&source).expect("identity");
+    let sidecar_id = file_identity(&sidecar).expect("sidecar identity");
+    for destination in [
+        sidecar.clone(),
+        dir.join("sub").join("..").join("db.iprange.readers"),
+    ] {
+        let error =
+            refuse_output_over_source(&destination, &identity, Some(&sidecar_id)).unwrap_err();
+        assert_eq!(error.code, "invalid_argument");
+        assert_eq!(error.outcome, "not_started");
         assert_eq!(
-            (error.code, error.outcome, error.message.as_str()),
-            (
-                "invalid_argument",
-                "not_started",
-                "destination must differ from the source database",
-            )
+            error.message,
+            "destination must differ from the source database"
         );
+    }
+    // A hard-link alias of the sidecar file is refused through the
+    // file-identity arm even though its pathname differs.
+    let alias = dir.join("sidecar-alias.iprange");
+    if fs::hard_link(&sidecar, &alias).is_ok() {
+        assert!(refuse_output_over_source(&alias, &identity, Some(&sidecar_id)).is_err());
+        let _ = fs::remove_file(&alias);
+    }
+    // A distinct file stays accepted.  This assertion runs BEFORE
+    // the sidecar is renamed and unlinked: a fresh file created
+    // after the sidecar inode was freed can reuse that exact inode
+    // on common filesystems, which would make the captured-identity
+    // comparison refuse it and the test nondeterministic (tester
+    // role wave-19.6 determinism finding).
+    let other = dir.join("other.iprange");
+    fs::write(&other, b"other").unwrap();
+    assert!(refuse_output_over_source(&other, &identity, Some(&sidecar_id)).is_ok());
+
+    // A RENAMED sidecar keeps its captured identity: a destination
+    // at the renamed path is refused through the file-identity arm
+    // (tester role wave-19.6, mirroring the renamed-main arm).  An
+    // ephemeral guard without the captured identity accepts the
+    // renamed pathname because a fresh stat no longer matches it;
+    // the wave-19.6 record documents this handle-vs-preflight
+    // distinction.
+    let renamed = dir.join("db.iprange.readers.old");
+    fs::rename(&sidecar, &renamed).unwrap();
+    let error = refuse_output_over_source(&renamed, &identity, Some(&sidecar_id)).unwrap_err();
+    assert_eq!(
+        (error.code, error.outcome, error.message.as_str()),
+        (
+            "invalid_argument",
+            "not_started",
+            "destination must differ from the source database",
+        )
+    );
+    assert!(refuse_output_over_source(&renamed, &identity, None).is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refuse_output_over_source_derives_the_sidecar_lexically_for_reserved_names() {
+    // Parity finding wave-19.6: the sidecar derivation must be
+    // purely lexical (Go pathname.FileName/WithFileName parity), so
+    // a reserved-name source such as `x.readers` derives
+    // `x.readers.readers` and the guard refuses that destination
+    // preflight with the canonical shape instead of unarming the
+    // sidecar arm and failing later at the SDK open with a
+    // different machine-contract outcome.
+    let dir = std::env::temp_dir().join(format!("iprange-refuse-reserved-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("x.readers");
+    fs::write(&source, b"coordination").unwrap();
+    let identity = file_identity(&source).expect("identity");
+    let sidecar = iprange_livedb::sidecar_path(&source).expect("sidecar path");
+    assert_eq!(sidecar.file_name().unwrap(), "x.readers.readers");
+    let error = refuse_output_over_source(&sidecar, &identity, None).unwrap_err();
+    assert_eq!(error.code, "invalid_argument");
+    assert_eq!(error.outcome, "not_started");
+    assert_eq!(
+        error.message,
+        "destination must differ from the source database"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn canonical_absolute_resolves_parent_dotdot_through_symlinked_ancestors() {
+    // Wave 19 round 19.8 parity with the Go engine: ".." must be
+    // resolved with symlink semantics against the deepest existing
+    // ancestor ("<link>/.." pops the link TARGET's parent), not
+    // folded lexically before symlinks are followed, so a
+    // decorated spelling of the source still compares equal and
+    // the same-source guard refuses it.
+    let outer = std::env::temp_dir().join(format!(
+        "iprange-canon-dotdot-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let deeper = std::env::temp_dir().join(format!(
+        "iprange-canon-dotdot-target-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&outer).unwrap();
+    fs::create_dir_all(&deeper).unwrap();
+    if make_symlink(&deeper, &outer.join("link")).is_err() {
         let _ = fs::remove_dir_all(&outer);
         let _ = fs::remove_dir_all(&deeper);
+        return; // platforms without symlink permission cannot test
     }
+    let source = deeper.join("db.iprange");
+    fs::write(&source, b"source").unwrap();
+    let spelling = outer
+        .join("link")
+        .join("..")
+        .join(deeper.file_name().unwrap())
+        .join("db.iprange");
+    assert_eq!(
+        canonical_absolute(&spelling),
+        canonical_absolute(&source),
+        "spelling {}",
+        spelling.display()
+    );
+    let identity = file_identity(&source).expect("identity");
+    let error = refuse_output_over_source(&spelling, &identity, None).unwrap_err();
+    assert_eq!(
+        (error.code, error.outcome, error.message.as_str()),
+        (
+            "invalid_argument",
+            "not_started",
+            "destination must differ from the source database",
+        )
+    );
+    let _ = fs::remove_dir_all(&outer);
+    let _ = fs::remove_dir_all(&deeper);
+}
 
-    #[test]
-    fn canonical_absolute_resolves_parent_dotdot_before_missing_suffix() {
-        // Wave 19 round 19.10 (astra turn-2 P2): a ".." component that
-        // precedes a MISSING ancestor must keep symlink semantics.
-        // Path::file_name returns None for a probe terminating in
-        // ".."; the walk must pop the ParentDir explicitly instead of
-        // lexically cleaning the whole original path (which would fold
-        // "<link>/.." against the symlink name and miss the sidecar
-        // pathname this spelling names).
-        let outer = std::env::temp_dir().join(format!(
-            "iprange-canon-premissing-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let deeper = std::env::temp_dir().join(format!(
-            "iprange-canon-premissing-target-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&outer).unwrap();
-        fs::create_dir_all(&deeper).unwrap();
-        if make_symlink(&deeper, &outer.join("link")).is_err() {
-            let _ = fs::remove_dir_all(&outer);
-            let _ = fs::remove_dir_all(&deeper);
-            return; // platforms without symlink permission cannot test
-        }
-        let source = deeper.join("db.iprange");
-        fs::write(&source, b"source").unwrap();
-        // <link>/.. resolves through the target to the parent of
-        // deeper; the missing ancestor and its ".." then fold
-        // lexically, landing on the sidecar pathname of the source.
-        let spelling = outer
-            .join("link")
-            .join("..")
-            .join(deeper.file_name().unwrap())
-            .join("not-present-control")
-            .join("..")
-            .join("db.iprange.readers");
-        let sidecar = deeper.join("db.iprange.readers");
-        assert_eq!(
-            canonical_absolute(&spelling),
-            canonical_absolute(&sidecar),
-            "spelling {}",
-            spelling.display()
-        );
-        let identity = file_identity(&source).expect("identity");
-        let error = refuse_output_over_source(&spelling, &identity, None).unwrap_err();
-        assert_eq!(
-            (error.code, error.outcome, error.message.as_str()),
-            (
-                "invalid_argument",
-                "not_started",
-                "destination must differ from the source database",
-            )
-        );
+#[test]
+fn canonical_absolute_resolves_parent_dotdot_before_missing_suffix() {
+    // Wave 19 round 19.10 (astra turn-2 P2): a ".." component that
+    // precedes a MISSING ancestor must keep symlink semantics.
+    // Path::file_name returns None for a probe terminating in
+    // ".."; the walk must pop the ParentDir explicitly instead of
+    // lexically cleaning the whole original path (which would fold
+    // "<link>/.." against the symlink name and miss the sidecar
+    // pathname this spelling names).
+    let outer = std::env::temp_dir().join(format!(
+        "iprange-canon-premissing-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let deeper = std::env::temp_dir().join(format!(
+        "iprange-canon-premissing-target-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&outer).unwrap();
+    fs::create_dir_all(&deeper).unwrap();
+    if make_symlink(&deeper, &outer.join("link")).is_err() {
         let _ = fs::remove_dir_all(&outer);
         let _ = fs::remove_dir_all(&deeper);
+        return; // platforms without symlink permission cannot test
     }
+    let source = deeper.join("db.iprange");
+    fs::write(&source, b"source").unwrap();
+    // <link>/.. resolves through the target to the parent of
+    // deeper; the missing ancestor and its ".." then fold
+    // lexically, landing on the sidecar pathname of the source.
+    let spelling = outer
+        .join("link")
+        .join("..")
+        .join(deeper.file_name().unwrap())
+        .join("not-present-control")
+        .join("..")
+        .join("db.iprange.readers");
+    let sidecar = deeper.join("db.iprange.readers");
+    assert_eq!(
+        canonical_absolute(&spelling),
+        canonical_absolute(&sidecar),
+        "spelling {}",
+        spelling.display()
+    );
+    let identity = file_identity(&source).expect("identity");
+    let error = refuse_output_over_source(&spelling, &identity, None).unwrap_err();
+    assert_eq!(
+        (error.code, error.outcome, error.message.as_str()),
+        (
+            "invalid_argument",
+            "not_started",
+            "destination must differ from the source database",
+        )
+    );
+    let _ = fs::remove_dir_all(&outer);
+    let _ = fs::remove_dir_all(&deeper);
+}
 
-    #[test]
-    fn refuse_output_over_source_sidecar_fallback_stats_the_derived_path() {
-        // Wave 19 round 19.8 repair: the ephemeral sidecar fallback
-        // stats the already-derived <main>.readers path directly.  A
-        // second ".readers" suffix would derive <main>.readers.readers
-        // and wrongly refuse a distinct destination that carries that
-        // double-suffixed name.
-        let dir = std::env::temp_dir().join(format!(
-            "iprange-refuse-doublesuffix-{}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        let source = dir.join("db.iprange");
-        fs::write(&source, b"source").unwrap();
-        let identity = file_identity(&source).expect("identity");
-        // The real sidecar (<main>.readers) does not exist; a distinct
-        // file carries the double-suffixed name.
-        let double = dir.join("db.iprange.readers.readers");
-        fs::write(&double, b"distinct").unwrap();
-        assert!(
-            refuse_output_over_source(&double, &identity, None).is_ok(),
-            "distinct double-suffixed destination must be accepted"
-        );
-        // The real sidecar pathname is still refused lexically.
-        let sidecar = dir.join("db.iprange.readers");
-        fs::write(&sidecar, b"readers").unwrap();
-        let sidecar_id = file_identity(&sidecar).expect("sidecar identity");
-        let error = refuse_output_over_source(&sidecar, &identity, Some(&sidecar_id)).unwrap_err();
-        assert_eq!((error.code, error.outcome), ("invalid_argument", "not_started"));
-        let _ = fs::remove_dir_all(&dir);
-    }
+#[test]
+fn refuse_output_over_source_sidecar_fallback_stats_the_derived_path() {
+    // Wave 19 round 19.8 repair: the ephemeral sidecar fallback
+    // stats the already-derived <main>.readers path directly.  A
+    // second ".readers" suffix would derive <main>.readers.readers
+    // and wrongly refuse a distinct destination that carries that
+    // double-suffixed name.
+    let dir = std::env::temp_dir().join(format!(
+        "iprange-refuse-doublesuffix-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("db.iprange");
+    fs::write(&source, b"source").unwrap();
+    let identity = file_identity(&source).expect("identity");
+    // The real sidecar (<main>.readers) does not exist; a distinct
+    // file carries the double-suffixed name.
+    let double = dir.join("db.iprange.readers.readers");
+    fs::write(&double, b"distinct").unwrap();
+    assert!(
+        refuse_output_over_source(&double, &identity, None).is_ok(),
+        "distinct double-suffixed destination must be accepted"
+    );
+    // The real sidecar pathname is still refused lexically.
+    let sidecar = dir.join("db.iprange.readers");
+    fs::write(&sidecar, b"readers").unwrap();
+    let sidecar_id = file_identity(&sidecar).expect("sidecar identity");
+    let error = refuse_output_over_source(&sidecar, &identity, Some(&sidecar_id)).unwrap_err();
+    assert_eq!(
+        (error.code, error.outcome),
+        ("invalid_argument", "not_started")
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
 
 /// Post-visibility durability semantics of metadata delivery.
 ///

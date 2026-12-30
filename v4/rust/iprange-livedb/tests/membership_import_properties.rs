@@ -118,17 +118,17 @@ fn randomized_import_matches_named_feed_union_and_exact_report() {
             ValueTag::new(b"membership").unwrap(),
             4,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
     }
 
     let cancellation = CancellationToken::new();
     let mut seed = 0x1297_3a4b_55aa_f00d;
     let mut source_model = [0u8; 256];
-    let mut source_writer =
-        LiveWriter::open(&source_files.main, budget(), &CancellationToken::new()).unwrap();
     for (feed_name, bit) in [("alpha", 1), ("beta", 2), ("gamma", 4), ("delta", 8)] {
+        let mut source_writer =
+            LiveWriter::open(&source_files.main, budget(), &CancellationToken::new()).unwrap();
         add_feed(
             &mut source_writer,
             feed_name,
@@ -137,13 +137,13 @@ fn randomized_import_matches_named_feed_union_and_exact_report() {
             &mut source_model,
             &cancellation,
         );
+        source_writer.close().unwrap();
     }
-    source_writer.close().unwrap();
 
     let mut destination_model = [0u8; 256];
-    let mut writer =
-        LiveWriter::open(&destination_files.main, budget(), &CancellationToken::new()).unwrap();
     for (feed_name, bit) in [("beta", 2), ("delta", 8), ("epsilon", 16)] {
+        let mut writer =
+            LiveWriter::open(&destination_files.main, budget(), &CancellationToken::new()).unwrap();
         add_feed(
             &mut writer,
             feed_name,
@@ -153,6 +153,8 @@ fn randomized_import_matches_named_feed_union_and_exact_report() {
             &cancellation,
         );
     }
+    let mut writer =
+        LiveWriter::open(&destination_files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut source = LiveReader::open(&source_files.main, &CancellationToken::new()).unwrap();
     let source_records = source.info().unwrap().range_record_count;
@@ -261,8 +263,8 @@ fn import_translates_sparse_feed_indexes_across_bitmap_words() {
             ValueTag::new(b"membership").unwrap(),
             4,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
     }
 
@@ -323,6 +325,8 @@ fn import_translates_sparse_feed_indexes_across_bitmap_words() {
         )
         .unwrap();
     destination_transaction.commit().unwrap();
+    writer =
+        LiveWriter::open(&destination_files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut source = LiveReader::open(&source_files.main, &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();

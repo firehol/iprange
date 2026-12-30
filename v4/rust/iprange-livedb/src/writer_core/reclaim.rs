@@ -41,6 +41,7 @@ impl WriterCore {
         cancellation: &CancellationToken,
     ) -> Result<Option<PreparedReclamation>> {
         let mut draft = Draft::new(self.base.meta, random::nonzero_128()?)?;
+        draft.proof.counts = crate::owner_counts::Counts::read(self.selected_header()?)?;
         let mut checkpoint = || cancellation.check();
         let selection = DraftStore::new(
             &mut self.mapping,

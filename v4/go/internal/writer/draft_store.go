@@ -14,8 +14,6 @@
 package writer
 
 import (
-	"bytes"
-
 	"github.com/firehol/iprange/v4/go/internal/bitmap"
 	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/mapping"
@@ -167,19 +165,25 @@ func (s *DraftStore) Inspect(pageNumber uint32) ([]byte, error) {
 
 // Allocate returns one page for the draft: the private stack first, then
 // the committed free bitmap (with its COW victims deferred to the
-// allocator-retired backlog), then the file tail (Rust Store::allocate).
+// allocator-retired backlog), then the lowest reserve and finally the tail.
 func (s *DraftStore) Allocate() (uint32, error) {
 	if s.draft.privateHead != 0 {
 		return s.popPrivate()
 	}
 	root := s.draft.meta.FreeBitmapRoot
 	var retired tree.RetiredPages
-	limit := s.committedPageCount
-	page, ok, err := bitmap.TakeLowest(s, &root, limit, &retired)
+	if root != 0 && s.draft.meta.PageCount != s.committedPageCount {
+		if err := bitmap.EnsureLevel(s, &root, s.draft.meta.PageCount); err != nil {
+			return 0, err
+		}
+	}
+	limit := s.draft.meta.PageCount
+	page, ok, err := bitmap.TakeFree(s, &root, limit, &retired, &s.draft.freeCursor)
 	if err != nil {
 		return 0, err
 	}
 	if ok {
+
 		s.draft.meta.FreeBitmapRoot = root
 		if err := s.draft.allocatorRetired.Extend(retired.Slice()); err != nil {
 			return 0, err
@@ -190,6 +194,20 @@ func (s *DraftStore) Allocate() (uint32, error) {
 		return page, nil
 	}
 	s.draft.meta.FreeBitmapRoot = root
+	var lowest uint32
+	var index int
+	for i, number := range s.draft.meta.AllocatorReserve {
+		if number != 0 && (lowest == 0 || number < lowest) {
+			lowest, index = number, i
+		}
+	}
+	if lowest != 0 {
+		s.draft.meta.AllocatorReserve[index] = 0
+		if err := s.claimAllocated(lowest); err != nil {
+			return 0, err
+		}
+		return lowest, nil
+	}
 	return s.allocateTail()
 }
 
@@ -317,6 +335,11 @@ func (s *DraftStore) AllocationForbidden(pageNumber uint32) bool {
 			return true
 		}
 	}
+	for _, root := range s.draft.base.Roots() {
+		if root == pageNumber {
+			return true
+		}
+	}
 	for _, root := range s.draft.meta.Roots() {
 		if root == pageNumber {
 			return true
@@ -340,6 +363,17 @@ func (s *DraftStore) RetirePages(retired tree.RetiredPages) error {
 // checksum, and clears the chain (Rust DraftStore::seal_private_pages).
 // The checkpoint hook runs once per visited chain entry.
 func (s *DraftStore) sealPrivatePages(checkpoint func() error) error {
+	var pending uint32
+	seal := func(next uint32) error {
+		if pending == 0 {
+			return nil
+		}
+		page, err := s.mapping.Page(pending)
+		if err != nil {
+			return err
+		}
+		return s.draft.proof.Seal(pending, next, page)
+	}
 	pageNumber := s.draft.dirtyHead
 	remaining := s.draft.privatePages
 	for pageNumber != 0 {
@@ -369,15 +403,15 @@ func (s *DraftStore) sealPrivatePages(checkpoint func() error) error {
 		}
 		dataPage = hasPageMagic(page)
 		if dataPage {
-			page, err := s.mapping.Page(pageNumber)
-			if err != nil {
+			if err := seal(pageNumber); err != nil {
 				return err
 			}
-			if err := format.SealPageChecksum(page); err != nil {
-				return err
-			}
+			pending = pageNumber
 		}
 		pageNumber = next
+	}
+	if err := seal(0); err != nil {
+		return err
 	}
 	s.draft.dirtyHead = 0
 	return nil
@@ -630,6 +664,7 @@ func (s *DraftStore) drainAllocatorRetired() error {
 func (s *DraftStore) freeOne(pageNumber uint32) error {
 	root := s.draft.meta.FreeBitmapRoot
 	var retired tree.RetiredPages
+	s.draft.freeCursor.ResetSearch()
 	if err := bitmap.SetFree(s, &root, s.draft.meta.PageCount, pageNumber, &retired); err != nil {
 		return err
 	}
@@ -699,7 +734,7 @@ func dirtyNext(tag uint32, pageNumber uint32, pageLimit uint64) (uint32, error) 
 // magic: data pages do, private-stack markers do not (Rust
 // page_header::has_magic).
 func hasPageMagic(page []byte) bool {
-	return len(page) >= 4 && bytes.Equal(page[0:4], format.PageMagic[:])
+	return format.HasPageMagic(page)
 }
 
 func corrupt(detail string) error {
@@ -720,4 +755,19 @@ func overflow(detail string) error {
 
 func unsupported(detail string) error {
 	return &format.Error{Code: format.CodeOSUnsupported, Detail: detail}
+}
+
+// RequirePrivateBitmap checks draft ownership before any in-place change.
+func (s *DraftStore) RequirePrivateBitmap(number uint32, level uint16) error {
+	if s.draft.privateBitmap[level] != number {
+		ok, err := s.dirtyChainContains(number)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return corrupt("unowned bitmap page")
+		}
+		s.draft.privateBitmap[level] = number
+	}
+	return nil
 }

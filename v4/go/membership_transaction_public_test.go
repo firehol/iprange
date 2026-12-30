@@ -17,11 +17,6 @@ func memberTxDB(t *testing.T) string {
 	t.Helper()
 	path := testFeedMembership(t)
 	cancellation := NewCancellationToken()
-	w, err := OpenLiveWriter(path, DefaultBudget(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.Close()
 	for _, feed := range []struct {
 		name string
 		from uint32
@@ -30,6 +25,7 @@ func memberTxDB(t *testing.T) string {
 		{"alpha", 0, 100},
 		{"beta", 50, 150},
 	} {
+		w := openTestGeneration(t, path)
 		create, err := w.BeginCreateFeed(feedName(t, feed.name), cancellation)
 		if err != nil {
 			t.Fatal(err)
@@ -127,6 +123,7 @@ func TestPublicMembershipTransactionApplyCommit(t *testing.T) {
 	// require_membership_reference: same database, different operation
 	// nonce -> StaleReference; ForeignReference is reserved for a
 	// different database id).
+	w = openTestGeneration(t, path)
 	second, err := w.BeginMembershipTransaction(cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -336,5 +333,144 @@ func TestPublicMembershipTransactionCancellation(t *testing.T) {
 	cancellation.Cancel()
 	if _, err := tx.EmptyMembership(); !isPubCode(err, ErrorTransactionAborted) {
 		t.Fatalf("mutation after cancel = %v, want transaction aborted", err)
+	}
+}
+
+func TestDirectFeedEdits(t *testing.T) {
+	requireLiveCreation(t)
+	for _, family := range []AddressFamily{AddressFamilyIPv4, AddressFamilyIPv6} {
+		tag, err := NewValueTag([]byte("direct"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := t.TempDir() + "/direct.v4"
+		if _, err := CreateLive(path, family, ValueKindMembership, StructureKindNone, tag, 4, nil, true); err != nil {
+			t.Fatal(err)
+		}
+		w := openTestGeneration(t, path)
+		tx, err := w.BeginMembershipTransaction(NewCancellationToken())
+		if err != nil {
+			t.Fatal(err)
+		}
+		alpha, err := tx.EnsureFeed(feedName(t, "alpha"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		beta, err := tx.EnsureFeed(feedName(t, "beta"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v6 := func(n uint64) IPv6 { return IPv6{Hi: 1, Lo: n} }
+		for _, step := range []struct {
+			feed   FeedRef
+			op     MembershipOperation
+			lo, hi uint64
+		}{
+			{alpha, MembershipUnion, 1, 7}, {beta, MembershipUnion, 3, 9}, {alpha, MembershipDifference, 4, 6}, {beta, MembershipIntersection, 2, 3}, {alpha, MembershipXor, 5, 8}, {beta, MembershipReplace, 6, 6}, {beta, MembershipUnion, 6, 6}} {
+			empty, err := tx.EmptyMembership()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stored, err := tx.AddFeed(empty, step.feed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var a, b bool
+			var ea, eb error
+			if family == AddressFamilyIPv4 {
+				a, ea = tx.ApplyFeedV4(IPv4(step.lo), IPv4(step.hi), step.feed, step.op)
+				b, eb = tx.ApplyV4(IPv4(step.lo+100), IPv4(step.hi+100), stored, step.op)
+			} else {
+				a, ea = tx.ApplyFeedV6(v6(step.lo), v6(step.hi), step.feed, step.op)
+				b, eb = tx.ApplyV6(v6(step.lo+100), v6(step.hi+100), stored, step.op)
+			}
+			if ea != nil || eb != nil || a != b {
+				t.Fatalf("direct %v %v stored %v %v", a, ea, b, eb)
+			}
+		}
+		if result, err := tx.Commit(); err != nil || result.Status != CommitCommitted {
+			t.Fatalf("commit %v %v", result, err)
+		}
+		r, err := OpenLiveReader(path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin, err := r.Pin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(n uint64) [3]bool {
+			var m MembershipView
+			var present bool
+			var err error
+			if family == AddressFamilyIPv4 {
+				m, present, err = pin.LookupMembershipV4(IPv4(n))
+			} else {
+				m, present, err = pin.LookupMembershipV6(v6(n))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !present {
+				return [3]bool{}
+			}
+			a, err := m.ContainsIndex(alpha.Index())
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := m.ContainsIndex(beta.Index())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return [3]bool{true, a, b}
+		}
+		for i := uint64(0); i <= 10; i++ {
+			if read(i) != read(i+100) {
+				t.Fatalf("different memberships at %d", i)
+			}
+		}
+		if err := pin.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDirectFeedChecksRenameAndDeletion(t *testing.T) {
+	requireLiveCreation(t)
+	w := openTestGeneration(t, testFeedMembership(t))
+	defer w.Close()
+	tx, err := w.BeginMembershipTransaction(NewCancellationToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha, err := tx.EnsureFeed(feedName(t, "alpha"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := tx.ApplyFeedV4(1, 1, alpha, MembershipUnion); err != nil || !changed {
+		t.Fatal(changed, err)
+	}
+	other := *tx
+	beta, err := tx.RenameFeed(alpha, feedName(t, "beta"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ApplyFeedV4(1, 1, alpha, MembershipDifference); !isPubCode(err, ErrorStaleReference) {
+		t.Fatal(err)
+	}
+	if changed, err := other.ApplyFeedV4(1, 1, beta, MembershipUnion); err != nil || changed {
+		t.Fatal(changed, err)
+	}
+	if err := tx.DeleteFeed(beta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.ApplyFeedV4(1, 1, beta, MembershipUnion); !isPubCode(err, ErrorStaleReference) {
+		t.Fatal(err)
+	}
+	if err := tx.Abort(); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -37,7 +37,7 @@ func DecodePageHeader(page []byte, selectedTxn uint64) (PageHeader, error) {
 	if len(page) != PageSize {
 		return PageHeader{}, headerErr("page length %d", len(page))
 	}
-	if !magic4(page, PageMagic[:]) {
+	if !HasPageMagic(page) {
 		return PageHeader{}, headerErr("bad page magic")
 	}
 	p := PageHeader{
@@ -46,11 +46,15 @@ func DecodePageHeader(page []byte, selectedTxn uint64) (PageHeader, error) {
 		HeaderSize: U16(page[6:8]),
 		BornTxn:    U64(page[8:16]),
 		ItemCount:  U16(page[16:18]),
-		Level:      U16(page[18:20]),
+		Level:      PageLevel(page),
 		Lower:      U16(page[20:22]),
 		Upper:      U16(page[22:24]),
 		Aux:        U32(page[24:28]),
 		PageCRC32C: U32(page[28:32]),
+	}
+	if string(page[:4]) == linkedMagic {
+		p.PageFlags = 0
+		p.HeaderSize = SlottedHeaderSize
 	}
 	if (p.PageType < PageTypeRangeBranch || p.PageType > PageTypeStructureHashLeaf) &&
 		(p.PageType != PageTypeDeltaBranch && p.PageType != PageTypeDeltaLeaf &&

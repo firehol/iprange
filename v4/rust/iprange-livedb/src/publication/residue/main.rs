@@ -129,6 +129,7 @@ fn read_tuple(mapping: &Mapping, byte_length: u64) -> Result<Option<PublicationT
     else {
         return Ok(None);
     };
+    crate::close_proof::verify(mapping, &opened).map_err(|e| Problem::sdk(&e))?;
     Ok(Some(PublicationTuple {
         database_id: opened.meta.database_id,
         transaction_id: opened.meta.txn_id,

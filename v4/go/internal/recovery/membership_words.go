@@ -215,7 +215,7 @@ func findBlobLeaf(m *mapping.Mapping, meta format.Meta, root uint32, totalBytes,
 		if err != nil {
 			return blobLeafInfo{}, corruptError("membership blob page is unreadable")
 		}
-		levelValue := format.U16(page[18:20])
+		levelValue := format.PageLevel(page)
 		if levelValue == 0 {
 			// Rust parse_leaf_info: the common and born identity arms
 			// of require_leaf_identity precede the geometry proof. The

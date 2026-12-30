@@ -62,23 +62,22 @@ pub(crate) fn analyze_following<S: RecoverySink>(
     let physical_pages = mapping.len() / PAGE_SIZE as u64;
     let mut reporter = Reporter::new(sink);
     let page_heap = budget.max_heap_bytes / 2;
-    let mut pages =
-        match PageSet::for_recovery_following(
-            page_heap,
-            meta.page_count.min(physical_pages),
-            meta,
-            budget,
-            creator_only,
-        ) {
-            Ok(pages) => pages,
-            Err(cause) => {
-                return Err(super::construction::analysis_failure(
-                    cause,
-                    reporter.finish(),
-                    None,
-                ))
-            }
-        };
+    let mut pages = match PageSet::for_recovery_following(
+        page_heap,
+        meta.page_count.min(physical_pages),
+        meta,
+        budget,
+        creator_only,
+    ) {
+        Ok(pages) => pages,
+        Err(cause) => {
+            return Err(super::construction::analysis_failure(
+                cause,
+                reporter.finish(),
+                None,
+            ))
+        }
+    };
     let result = analyze_graphs(
         mapping,
         meta,

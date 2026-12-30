@@ -123,18 +123,11 @@ impl Directory {
         self.create_with_mode(name, security::CREATOR_MODE)
     }
 
-    pub(crate) fn create_unprotected(
-        &self,
-        name: &Name,
-    ) -> Result<File, NamespaceError> {
+    pub(crate) fn create_unprotected(&self, name: &Name) -> Result<File, NamespaceError> {
         self.create_with_mode(name, 0o666)
     }
 
-    pub(crate) fn create_with_mode(
-        &self,
-        name: &Name,
-        mode: u32,
-    ) -> Result<File, NamespaceError> {
+    pub(crate) fn create_with_mode(&self, name: &Name, mode: u32) -> Result<File, NamespaceError> {
         self.check_creator()?;
         self.require_name_lengths(&[name])?;
         let fd = unsafe {

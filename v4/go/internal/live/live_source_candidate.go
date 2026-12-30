@@ -126,6 +126,9 @@ func OpenLiveSourceCandidate(path string, token bootstrap.RecoveryCandidateToken
 	if err := m.Remap(reselected.PageCount * format.PageSize); err != nil {
 		return unlockGate(err)
 	}
+	if err := sidecar.verifySelected(identity, m, token.MetaPage, check); err != nil {
+		return unlockGate(err)
+	}
 	slot, err := sidecar.claimReaderCancellable(reselected.TxnID, check)
 	if err != nil {
 		return unlockGate(liveCoordination(err))

@@ -851,9 +851,7 @@ func (b *OutputBuilder) sealPages() error {
 // born transaction at offset 8).
 func outputPageOwned(page []byte, txn uint64) bool {
 	return len(page) >= format.PageSize &&
-		page[0] == format.PageMagic[0] && page[1] == format.PageMagic[1] &&
-		page[2] == format.PageMagic[2] && page[3] == format.PageMagic[3] &&
-		format.U64(page[format.HeaderBorn:]) == txn
+		format.HasPageMagic(page) && format.U64(page[format.HeaderBorn:]) == txn
 }
 
 // Close releases the mapping; callers that never finish must close.

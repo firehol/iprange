@@ -13,7 +13,9 @@ use crate::live_writer::CloseOutcome;
 use crate::membership_query::MembershipQuery;
 use crate::membership_view::MembershipView;
 use crate::publication::{CleanupState, CoordinationCleanup};
-use crate::range_cursor::{DirectCursorV4, DirectCursorV6, RangeDirection};
+use crate::range_cursor::{
+    DirectCursorV4, DirectCursorV6, MembershipCursorV4, MembershipCursorV6, RangeDirection,
+};
 use crate::reader_core::{LiveReaderClose, LiveReaderCore, ReaderCore};
 use crate::source::{
     DirectRangeSourceV4, DirectRangeSourceV6, FeedRangeSourceV4, FeedRangeSourceV6,
@@ -72,6 +74,22 @@ impl LiveReader {
     /// Look up one address in an IPv6 direct-value database.
     pub fn lookup_direct_v6(&self, address: Ipv6Key) -> Result<Option<u32>> {
         self.core.read()?.lookup_direct_v6(address)
+    }
+
+    /// Visit every canonical IPv4 interval and its membership in this generation.
+    pub fn membership_cursor_v4(
+        &self,
+        direction: RangeDirection,
+    ) -> Result<MembershipCursorV4<'_>> {
+        self.core.read()?.membership_cursor_v4(direction)
+    }
+
+    /// Visit every canonical IPv6 interval and its membership in this generation.
+    pub fn membership_cursor_v6(
+        &self,
+        direction: RangeDirection,
+    ) -> Result<MembershipCursorV6<'_>> {
+        self.core.read()?.membership_cursor_v6(direction)
     }
 
     /// Open an ordered cursor over an IPv4 direct-value database.

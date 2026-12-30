@@ -131,5 +131,8 @@ func (r *ImmutableReader) ReselectMeta() (format.Meta, error) {
 	if err != nil {
 		return format.Meta{}, err
 	}
+	if err := r.m.VerifyClose(res.SelectedMetaPage, nil); err != nil {
+		return format.Meta{}, err
+	}
 	return res.Meta, nil
 }

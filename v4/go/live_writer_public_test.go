@@ -530,6 +530,7 @@ func TestPublicLiveWriterMetadataReadYourWrites(t *testing.T) {
 	if _, err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	w = openTestGeneration(t, main)
 	value, present, err = w.MetadataJSON()
 	if err != nil || !present || string(value) != `{"staged":true}` {
 		t.Fatalf("committed metadata = %q (present %v, err %v), want the staged payload", value, present, err)
@@ -549,6 +550,7 @@ func TestPublicLiveWriterMetadataReadYourWrites(t *testing.T) {
 	if _, err := fresh.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	w = openTestGeneration(t, main)
 	if _, present, err := w.MetadataJSON(); err != nil || present {
 		t.Fatalf("post-clear metadata: present=%v err=%v, want absent", present, err)
 	}
@@ -589,6 +591,7 @@ func TestPublicLiveReclaimWaitsForReadersThenAutoPublishes(t *testing.T) {
 	if info.TransactionID != 2 {
 		t.Fatalf("pinned generation = %d, want 2", info.TransactionID)
 	}
+	w = openTestGeneration(t, main)
 	second, err := w.BeginDirect(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -600,6 +603,7 @@ func TestPublicLiveReclaimWaitsForReadersThenAutoPublishes(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	w = openTestGeneration(t, main)
 	blocked, err := w.Reclaim(10, 10_000, nil)
 	if err != nil {
 		t.Fatal(err)

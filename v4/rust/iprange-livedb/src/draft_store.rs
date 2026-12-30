@@ -55,7 +55,9 @@ pub(crate) struct Draft {
     base: MetaV4,
     pub(crate) meta: MetaV4,
     private_head: u32,
+    free_cursor: free_bitmap::FreeCursor,
     dirty_head: u32,
+    pub(crate) proof: crate::close_proof::Proof,
     private_bitmap: std::cell::Cell<[u32; crate::bitmap_page::MAX_LEVEL as usize + 1]>,
     checked_retirement: std::cell::Cell<[u32; crate::contract::MAX_TREE_LEVEL as usize + 1]>,
     allocator_retired: RetiredPages,
@@ -94,7 +96,9 @@ impl Draft {
             base,
             meta,
             private_head: 0,
+            free_cursor: free_bitmap::FreeCursor::default(),
             dirty_head: 0,
+            proof: Default::default(),
             private_bitmap: Default::default(),
             checked_retirement: Default::default(),
             allocator_retired: RetiredPages::new(),
@@ -308,6 +312,7 @@ impl<'a> DraftStore<'a> {
         self.prepare_with_checkpoint(&mut || Ok(()))
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_with_checkpoint<F>(&mut self, checkpoint: &mut F) -> Result<()>
     where
         F: FnMut() -> Result<()>,
@@ -318,18 +323,76 @@ impl<'a> DraftStore<'a> {
         if !self.draft.changed {
             return Ok(());
         }
+        let limit = self.prepare_extent(checkpoint)?;
+        // The dirty chain can still pass through discarded suffix pages.
+        self.seal_private_pages(checkpoint)?;
+        self.draft.meta.page_count = limit;
+        Ok(())
+    }
+
+    pub(crate) fn prepare_close(
+        &mut self,
+        checkpoint: &mut impl FnMut() -> Result<()>,
+    ) -> Result<()> {
+        if self.draft.workflow_input_open() {
+            return Err(Error::WrongState("workflow input is not finished"));
+        }
+        if !self.draft.changed {
+            return Ok(());
+        }
+        let limit = self.prepare_extent(checkpoint)?;
+        let mut proof = std::mem::take(&mut self.draft.proof);
+        let mut pending = 0;
+        self.visit_dirty_data(checkpoint, |map, number, _| {
+            if u64::from(number) < limit {
+                if pending != 0 {
+                    proof.seal(map, limit, pending, number)?;
+                }
+                pending = number;
+            }
+            Ok(())
+        })?;
+        if pending != 0 {
+            proof.seal(self.mapping, limit, pending, 0)?;
+        }
+        self.draft.meta.page_count = limit;
+        self.draft.proof = proof;
+        Ok(())
+    }
+
+    fn prepare_extent<F: FnMut() -> Result<()>>(&mut self, checkpoint: &mut F) -> Result<u64> {
         checkpoint()?;
         self.finish_structure_deltas_with_checkpoint(checkpoint)?;
         checkpoint()?;
         self.finish_membership_deltas_with_checkpoint(checkpoint)?;
         checkpoint()?;
+        while let Some(slot) = self.draft.free_cursor.pending.iter_mut().find(|p| **p != 0) {
+            let bit = std::mem::take(slot);
+            checkpoint()?;
+            self.free_one(bit)?;
+        }
         self.release_private_pages(checkpoint)?;
         self.finish_bitmap_shape(checkpoint)?;
         checkpoint()?;
         let limit = self.trim_free_tail(checkpoint)?;
-        // The dirty chain can still pass through discarded suffix pages.
-        self.seal_private_pages(checkpoint)?;
-        self.draft.meta.page_count = limit;
+        self.reserve_holes(limit)?;
+        Ok(limit)
+    }
+
+    fn reserve_holes(&mut self, limit: u64) -> Result<()> {
+        let mut next = self.draft.free_cursor.next;
+        for index in 0..self.draft.meta.allocator_reserve.len() {
+            if self.draft.meta.allocator_reserve[index] != 0 {
+                continue;
+            }
+            let Some(page) =
+                free_bitmap::take_reserve(self, self.draft.meta.free_bitmap_root, limit, next)?
+            else {
+                break;
+            };
+            self.draft.meta.allocator_reserve[index] = page;
+            next = page.wrapping_add(1);
+        }
         Ok(())
     }
 
@@ -396,7 +459,14 @@ impl<'a> DraftStore<'a> {
             pages = pages
                 .checked_add(extent.page_count())
                 .ok_or(Error::ArithmeticOverflow("reclaimed page count"))?;
-            self.reclaim_extent(extent, checkpoint)?;
+            self.reclaim_extent(extent, selection.pages <= 32, checkpoint)?;
+            // Scattered retirements can consume more than one bitmap path.
+            if self.draft.private_head == 0 && self.draft.meta.allocator_reserve == [0; 4] {
+                if self.draft.meta.page_count != self.committed_page_count {
+                    self.finish_bitmap_shape(checkpoint)?;
+                }
+                self.reserve_holes(self.draft.meta.page_count)?;
+            }
         }
         if transactions != selection.transactions || pages != selection.pages {
             return Err(Error::Corrupt("reclamation selection changed"));
@@ -429,6 +499,7 @@ impl<'a> DraftStore<'a> {
             let page = self.pop_private()?;
             let mut root = self.draft.meta.free_bitmap_root;
             let mut retired = RetiredPages::new();
+            self.draft.free_cursor.reset_search();
             free_bitmap::set_free(self, &mut root, self.bitmap_limit(), page, &mut retired)?;
             self.draft.meta.free_bitmap_root = root;
             self.draft.allocator_retired.extend(retired.as_slice())?;
@@ -538,7 +609,12 @@ impl<'a> DraftStore<'a> {
         Ok(())
     }
 
-    fn reclaim_extent<F>(&mut self, extent: retirement::Extent, checkpoint: &mut F) -> Result<()>
+    fn reclaim_extent<F>(
+        &mut self,
+        extent: retirement::Extent,
+        stage: bool,
+        checkpoint: &mut F,
+    ) -> Result<()>
     where
         F: FnMut() -> Result<()>,
     {
@@ -568,6 +644,18 @@ impl<'a> DraftStore<'a> {
                     return Err(Error::Corrupt("retired page is already free"));
                 }
                 self.draft.meta.allocator_reserve[0] = page;
+            } else if stage && self.draft.meta.page_count == self.committed_page_count {
+                let mut cursor = self.draft.free_cursor;
+                if cursor.stage(
+                    self,
+                    self.draft.meta.free_bitmap_root,
+                    self.draft.meta.page_count,
+                    page,
+                )? {
+                    self.draft.free_cursor = cursor;
+                } else {
+                    self.free_one(page)?;
+                }
             } else {
                 self.free_one(page)?;
             }
@@ -588,6 +676,7 @@ impl<'a> DraftStore<'a> {
     fn free_one(&mut self, page_number: u32) -> Result<()> {
         let mut root = self.draft.meta.free_bitmap_root;
         let mut retired = RetiredPages::new();
+        self.draft.free_cursor.reset_search();
         free_bitmap::set_free(
             self,
             &mut root,

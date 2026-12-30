@@ -1,0 +1,662 @@
+# SOW-0044 - Ordered Rust membership cursors
+
+## Status
+
+Status: in-progress
+
+## Requirements
+
+Decision 76A requires public ordered IPv4 and IPv6 membership ranges on pinned immutable and live readers for exact single-pass comparison in update-ipsets SOW-0137.
+
+## Analysis
+
+Direct cursors already traverse the canonical range tree. Projecting one named feed per pass repeats that traversal. Membership IDs are private and structured tables also have a feed catalog.
+
+## Pre-Implementation Gate
+
+Status: ready
+
+Problem / root-cause model: no native whole-membership cursor.
+Evidence reviewed: generation reader, range cursor, membership views, C adapter and v4 cursor rules.
+Affected contracts and surfaces: additive Rust API only.
+Existing patterns to reuse: direct cursor movement and membership lookup validation.
+Risk and blast radius: preserve pinning, owner checks, error kinds and allocation-free steps.
+Sensitive data handling plan:
+synthetic fixtures only.
+Implementation plan: return inclusive bounds and lazy views, never IDs.
+Validation plan: seek, empty, both families, live snapshots, wrong kind, workspace gates and consumer.
+Artifact impact plan: document public interface in engine spec and SDK docs.
+Open decisions: none.
+
+## Implications And Decisions
+
+No file format, C ABI, Go, dependency or writer changes.
+
+## Plan
+
+Expose, test and verify the cursor before consumer integration.
+
+## Execution Log
+
+### 2026-12-26
+
+User approved 76A.
+
+## Validation
+
+Sensitive data gate:
+Inspect fixtures and reports for provider URLs, private values and host-specific paths before sharing.
+
+The all-feature locked workspace run passed 1129 tests, eight ignored. Architecture, mmap storage and runtime, four-target source graph and the 71-row optimized update_ipsets smoke run passed. The ingester release build used the native cursor to reconcile 13419025 central ranges with 412 sets. The first restricted test run missed the v4-fixture example. The full workspace command built it and passed.
+
+The locked no-default-features workspace also passed. Both debug runs used
+the standard cargo test selection and the benchmark ran separately in release.
+The SDK SOW audit is clean. Workspace formatting differences remain in legacy
+sources including C API tests. Strict Clippy stops at the unchanged build.rs
+line 35 and strict docs at legacy/options.rs lines 100 and 101, as in SOW-0043.
+
+## Outcome
+
+Native cursors and consumer integration verified privately. Awaiting checkpoint.
+
+## Lessons Extracted
+
+Build the matching worker with the SDK before integration measurements.
+
+## Followup
+
+No change to the paused signing work.
+
+## Regression Log
+
+No cursor regressions observed.
+
+### Consumer integration follow-up — 94B
+
+The user approved read-only API access to pinned live membership and
+first-seen cursors independent of the writer. Isolate writable registration
+in a dedicated directory. Preserve the mandatory canonical sidecar guard
+against immutable opens and old readers. Test default and separate layout,
+creator and identity checks, ambiguity and missing registrations, reader and
+writer overlap, and restart without the writer. Only internal reviewers.
+
+94B implementation: Linux offline exchange under exclusive lifetime lock, with a guarded adjacent directory encoding ancestor depth and registration identity. Resolve exactly one file under .iprange-readers, validate both identities and refuse fallback. Other layouts unchanged.
+
+Linux guarded registration implemented in live_lifecycle/registry.rs.
+The ordinary adjacent layout stays valid. A directory marker resolves one
+sidecar by bounded ancestor depth and identity. Exclusive offline exchange
+preserves the guard and one coordination inode. Snapshot permission discovery
+uses the same resolution. A 0400 main file works with the shared policy used
+by the ingester. Protected files still require mode 0600. Twelve round-trip
+and six transition tests pass. Offline reset expects adjacent files.
+
+### 116 — single-pass comparison consumer
+
+The user approved optimizing the all-feed comparison. Extend the pinned
+Rust membership scope with a target aggregation returning the scoped
+exclusive count alongside existing sink batches. Reuse scope decoding and
+cardinality checks. Combine repeated membership tokens in bounded private
+scratch, flushing collisions exactly and streaming when the budget is small.
+Preserve existing APIs, heap limits, cancellation, on-disk format and ABI.
+Validate both families, singleton and triple intersections, sparse repeats,
+budget fallback and equality against prior real-data responses.
+
+116 implementation. Target aggregation charges a direct-mapped table to
+the scope budget and accumulates only actual peers. Whole-catalog decoding
+now checks even inactive words, including sparse catalogs. The one-pass
+test counts two decodes for 1024 alternating ranges. Tests cover exclusive
+counts, triple overlap, empty feeds, low budgets and full IPv6 space.
+An initial workspace test run overlapped a source formatting edit and
+reported an SDK worker mismatch. Rebuilt the worker and v4-fixture against
+the final sources before repeating the matrices. All-features passed 1130
+with eight ignored. Architecture, mmap storage and runtime, four-target
+source graph and 71 optimized smoke cases passed. Debug workspace tests
+run separately from release smoke. Existing strict workspace formatting,
+Clippy and docs failures include iprange-capi/src/tests.rs, build.rs:35
+and legacy/options.rs:100–101. Ordinary all-target SDK Clippy reported
+no warnings on the changed paths.
+
+The no-default-features matrix also passed 1130 with eight ignored.
+
+### 117 — reuse all-feed comparisons
+
+Extend the same Rust aggregation with caller-supplied exclusive counts
+in catalog order. Use bounded membership grouping for this path only,
+maintain the existing sink order, validate output length before scanning,
+and retain existing aggregation contracts. Check scoped totals, triples,
+full IPv6 and equivalence to target results. No persistent format change.
+
+117 verified in both workspace feature matrices (1130 tests each, eight
+ignored), four-target source graph, architecture, mmap storage and runtime,
+71 optimized smoke cases and strict SDK documentation. SDK all-target Clippy
+has prior warnings outside these changes. The consumer verified every pair
+bidirectionally on 413 feeds and compared 30 complete prior responses.
+
+### 150A — observe first-seen additions during comparison
+
+The user approved removing the extra scan of all survivors for each
+small addition. Extend the existing Rust first-seen sink with an optional
+synchronous addition callback on inclusive ranges, both address families.
+The timestamp policy already distinguishes new coverage. Default no-op
+preserves closure consumers, C and RPC. No disk or wire changes. Propagate
+errors before commit. The ingester bounds captured additions and falls back
+to the existing validated scan on overflow or replay. Test survivors,
+both endpoints, error atomicity, direct workflows, SDK and source graph.
+Validate consumer delta counts and recovery. Update Rust guidance and engine
+spec. Use internal read-only review only per user instruction.
+
+150A validation. Twelve direct workflow tests passed including explicit
+abort cause and surviving reader data. SDK all features passed 641 tests,
+eight ignored. Four-target graph passed with 539 sources. Internal review
+requested scan-count and abort evidence. The revised tests show the +1
+central path scans zero rows, replay scans 4098, and an overflowing cache
+falls back cleanly. The callback has no additional allocation.
+
+### 156A — single-sync close and recovery design
+
+The user approved designing and validating one sync on close, including
+reader changes. Investigate existing APIs, recovery and page reuse before
+choosing the new protocol. Use a private synthetic failure fixture to
+check whether the current header can select incomplete data on a reordered
+write. No installed database or running service changes until the revised
+protocol and required compatibility policy are resolved and validated.
+
+156A evidence, 2026-12-30. Private synthetic direct IPv4 pair. Two copies
+of the same initialized database wrote [10,20] with values 111 and 222
+respectively. Both allocated page 2 with born_txn 2. Substitute the intact
+first page at that position in the second image without changing either
+header. Rust returned Ok(Some(111)), Go returned 111,true,nil for 15,
+both at transaction 2. Control returned 222. This models storage reordering
+under the proposed single barrier, not a crash of the existing writer.
+A page CRC and transaction number alone cannot reject that page.
+
+Independent reviews confirmed Rust and Go commit APIs can publish multiple
+times on one handle. Tests deliberately pin a new reader between commits.
+The current O(1) two-header open has no proof for changed pages. Preserving
+durability requires both a new proof and an explicit publication boundary.
+
+Design questions surfaced before production implementation. Section 4
+reserves all spare header bytes. Section 14.2 makes close abort and the
+public Go regression tests allow multiple durable commits before close.
+Proposed direction for user review: explicit publish-and-close consuming a
+single draft, explicit abort on error, in-place changed-page evidence
+including allocator state and a completion hint written after sync. Never
+trust missing or mismatched evidence. If completion cannot be proved,
+verify under exclusive coordination before exposing or recycling any
+page. A failed verification alone cannot authorize rollback of previously
+acknowledged data. Alternative: independently stage each full file and
+publish by durable rename, at the cost of directory sync and copy support.
+Unchanged existing publication contract remains in service pending choice.
+
+### 157A — in-place single-sync protocol
+
+User chose changed-page evidence and coordinated readers over replacing
+the main file. First validate a versioned recovery record independently
+of production opens. Bind database, generation, attempt nonce, file length,
+physical page numbers and sealed contents. Model a forward chain through
+final dirty pages using the three redundant header bytes and high level
+byte. No extra mapped pages or whole-page buffers. Recovery must bound
+work by the declared count and physical extent and reject wrong attempts,
+omissions, stale data and torn pages before reader admission or page reuse.
+Keep the prototype outside release paths until recovery, abrupt writer
+death, cross-language tests and lifecycle migration are settled.
+
+157A prototype evidence. Four focused Rust tests passed with the Go
+child enabled (0.24 s excluding compilation). Go checked the chain, changed
+the commit nonce, resealed the record and returned it to Rust. Rejection
+covered stale same-transaction pages, sampled damage at 512-byte intervals,
+truncation, a cycle with valid page CRC and mismatched metadata with valid
+header CRC. The fixture enumerates newly created pages as an independent
+oracle. This is neither a production dirty-chain implementation nor a test
+of durability under power failure. No runtime or service changed.
+
+Pending 158. The public writer can commit twice with a reader between
+commits (v4/go/live_writer_public_test.go lines 577–603). Existing Rust
+close aborts unpublished work. Resolve whether to retire reusable durable
+commits or preserve them as an explicit exception before changing APIs.
+
+Independent parity review corrections passed. Five Rust tests (0.21 s),
+including the Go child, plus the standalone Go link-order test. Both
+decoders check reserved extension bytes and all four link bytes. The
+cyclic fixture now has a matching digest and both valid checksums.
+Reproduce by building ./internal/format with go test -c in v4/go and
+passing its absolute path as IPRANGE_CLOSE_PROOF_GO_TEST to cargo test
+-p iprange-livedb --lib close_proof in v4/rust. Run TestCloseLinkOrder
+in the Go binary separately.
+
+### 158A — one publication per writer
+
+User approved retiring multiple publications on an open writer. Successful
+commit publishes and closes while still holding the admission gate. Explicit
+abort and cleanup close discard unfinished work. A retry of close must be
+safe after publication, including failures releasing locks. Reopen for a
+second generation. Apply to Rust, Go, wrappers, callers and regression
+tests. Preserve durability outcomes independently from cleanup failures.
+Validate lifecycle before switching to the revised single-sync protocol.
+
+158A lifecycle implementation and validation. Rust and Go use the existing
+retryable close sequence under the publication gate. Updated public,
+cross-language and native C fixtures, including lease exclusion, metadata,
+pinned readers, failure injection and reclaim. Rust SDK tests passed across
+the suite and focused reruns of the final three affected targets (454 unit
+tests, 12 direct workflows and two metadata tests). Both mixed-live
+directions passed with the opt-in flag and all 34 C boundary tests passed.
+Go full run had only TestParityRustSourceExportsAreInventoried failing,
+listing earlier unrelated exports absent from the ledger. The ingester
+32-refresh test passed with and without explicit reclaim. Existing data
+and header flush order remains active until 157A recovery is integrated.
+
+Review correction. Guard the C dispatch gate against operations on a
+published or closing writer before executing callbacks. Test callback
+non-invocation, then close and destroy. Preserve confirmed publication
+in ingester diagnostics if lease cleanup fails.
+
+157A next verification. Replace the prototype's input enumeration with
+the actual dirty chain before page checksums replace the temporary links.
+Use the final trimmed extent, omit private scratch and retain the full
+enumeration solely as an independent test oracle. Keep normal seals unchanged.
+
+Final focused runs after review. C suite passed with matching worker.
+Rust passed 454 unit, 7 commit lifecycle and 12 live roundtrip checks.
+Ingester storage passed 42 tests with 11 ignored. Rust proof construction
+now uses the real dirty list and one pending page, independently checked
+against full enumeration on synthetic data. All five proof tests passed
+with the Go child. No new on-disk format enabled.
+
+159 pending. Format section 15.1 fixes exact reader table length and
+checksums all unused header bytes. A separately writable completion hint
+cannot fit without revising this contract. Recommended extension after
+the reader slots, isolated from the header and bound to the exact file,
+attempt and proof. Absent or mismatched hint requires verification and
+stabilization before reuse. No automatic rollback on failed verification.
+Alternative is a process-local hint with cold recovery for each process.
+
+### 159A — shared completion evidence
+
+User chose a record following existing reader slots. Use 32 bytes containing
+the SHA-256 digest of a fixed protocol label, local main and sidecar
+identities, sidecar ID and selected metadata page. Identity binds the
+generation, database, nonce and changed-page proof through the complete
+header. Write through the coordination mapping only after successful
+main sync under the exclusive gate. No sidecar sync. Treat missing,
+stale or torn records as a cache miss. Never modify reserved header
+bytes or slot offsets. Accept exact old and new sizes only and keep
+legacy coordination readable. Verify the fast path separately from
+the revised main-file protocol before removing the data barrier.
+
+159A first trace. New 32-byte trailer matched in both directions on
+alternating Rust and Go writes to a private, direct IPv4 pair. Warm
+generations had two fsync and two msync on publication, zero open sync.
+Clearing just the trailer restored the extra open fsync. Both focused
+suites rejected a damaged record and accepted exact legacy tables. Review
+moved main header hashing outside the Rust coordination probe.
+
+159A offline compatibility experiment. On a private capacity-four pair,
+open with an exact legacy table preserved its length. Offline zero extension
+by 32 bytes kept the entire prefix, inode, ownership, permissions and main
+hash unchanged. Go then made three fsync calls and the next Rust and Go
+writers made two each. The final Rust reader returned the latest value.
+Installed legacy tables remain untouched. Normal open never resizes.
+
+159A regression run. Full locked offline Rust livedb and C API suites
+passed, including 455 SDK unit tests and 34 C checks. Rust formatting
+and whitespace checks passed after wrapping three lifecycle test lines.
+Go full run failed only TestParityRustSourceExportsAreInventoried
+(19 pre-existing missing exports). No deployment. Decision 160 pending
+for upgrading old registration tables during the coordinated rollout.
+
+### 160A — offline extension
+User approved extending all legacy reader tables at coordinated rollout.
+Back up before mutation and verify rollback. Keep the main files, marker
+directories, slots, inode and ownership intact. No automatic resizing on open.
+160A inventory correction. 436 total includes 414 relocated and 22 adjacent. Validate each unique table once.
+Implementation detail. Use the existing offline main lifetime lock, validated
+sidecar resolution and file-backed mappings. Expose a Linux recovery guard
+to keep pairs locked across inventory, backup and checked length changes.
+Bind rollback to main generation, both identities, mode, owner and prefix.
+
+160A private validation. SDK 455 unit and 12 live roundtrip checks passed.
+Independent review added re-resolution of markers and a durable backup
+completion boundary. All four ingester maintenance tests passed including
+436 synthetic pairs, interrupted backup, mixed lengths, stale slot bytes,
+active reader, changed generation, altered marker and truncated backup.
+Format and whitespace checks passed. SDK Clippy has unrelated warnings.
+Installed files unchanged. Keep both main barriers pending 157A integration.
+
+157A integration after 160A. Use IP4L magic on linked pages, keeping legacy
+IP4P checks strict. Seal the final dirty chain in order. Encode the extension
+before the metadata checksum, never emit a transient valid legacy header.
+Verify only selected pages after admission lock and complete mapping,
+including immutable opens, validation, recovery and uncertain resolution.
+Keep barriers until the cross-language and failure tests pass.
+
+157A pre-barrier gate. Rust and C full tests passed with linked headers.
+Both mixed-live directions and five proof tests with the Go child passed.
+Rust and Go refused a changed page with a recomputed valid CRC before
+reader or writer admission and preserved excess physical bytes. Go
+publication allocation regression corrected using value-based bootstrap.
+Proceed with one retained-descriptor fsync on Linux shared mappings.
+Keep other platforms' existing flush semantics pending native evidence.
+
+157A–160A Linux close validation, Dec 30. A linked alternate header
+covers the final changed chain and committed geometry. Defer selection
+until locked remap, validate cold evidence before slot claim or tail
+cleanup, and validate recovery candidates independently. Normal changed
+publication uses one main fsync with no msync. Missing completion may
+require recovery synchronization before reuse. Non-Linux retains its
+barriers. Six consecutive alternating Rust/Go updates traced one fsync
+each and zero msync. Rust and C suites reported 682 passes. Both mixed
+directions, five proof tests and tagged writer/live work tests passed.
+Go full suite still reports TestParityRustSourceExportsAreInventoried
+for 19 earlier exports. This is separate from the private proof module.
+
+Dec 30 user approved contiguous reusable groups near the beginning
+of the file after the fragmented 4499-point replay. Keep the lowest
+nonempty leaf, prefer continuation and adjacent pages there, then
+isolated holes before reserves or growth. No preallocation. Validate
+each selection under existing reader, path and bounds constraints.
+Mirror in Rust and Go. Test cross-word selection, fallback, protected
+bits, reader retention, file growth and mixed clients. Benchmark on
+private reflinks against 157A before any test-host replacement.
+
+Contiguous preference implemented with a draft-local u32 next-page
+hint and word-level pair masks across word boundaries. No new disk
+fields or allocations. Lowest nonempty leaf, full selection guards
+including skipped lowest bit and original bitmap path. Rechecked on
+every allocation. Tested fallback, stale and protected hints, lowest
+leaf, crossed word and exhausted tree. On identical central reflinks,
+30 measured alternating cycles of ten edits per build after warmup
+won 252/300 pairs. Median full update 50.1 to 36.7 ms. Total including
+1.86 s outlier 28.45 to 23.38 s. CPU 22.48 to 18.02 s. Reported
+output blocks 2995544 to 2888968. Final file 336 KiB smaller. One
+additional ten-update probe per side after cycle ten is excluded from
+the timings. File groups in that probe dropped 2526 to 1042 on 4499
+additions, 3805 to 3348 on removal. File groups are logical offsets.
+
+Allocator validation. 684 Rust/C passes, both mixed live directions
+passed, tagged Go bitmap/writer/live passed. Go suite still has the
+existing public export inventory failure. Strict Clippy stops at the
+existing build.rs character comparison. Normal Clippy completed and
+reported no free bitmap warnings. Matched release deployed locally.
+
+Dec 30 user approved reducing write amplification. Preserve the format,
+ID order, ownership, budgets and recovery. Apply the existing two pending
+deltas in key order without building a temporary tree if no spill occurred.
+When a delta nets to zero, check the record before copying. Keep deletion
+of new unowned entries and fail on missing IDs. Compare private mapped
+edits before and after. Separate changes to operand semantics from these
+internal optimizations.
+
+Dec 30 measured private central edits using the same initial reflink
+per variant. Single-IP additions and removals at 60 addresses per feed
+produced identical totals before and after (2181 synthetic, 1449 existing
+feed). Forty edits undoing themselves within a transaction fell from
+483 to 340 linked data pages. Moving a feed's membership from one IP
+to another 30 times within the same background range fell from 343 to
+213 pages, excluding initial setup. These counts exclude header and
+ingester metadata. 685 Rust/C passes, tagged named feed and internal
+writer tests passed. Reopened writers after successful commits in two
+Go work tests and pinned zero spill and zero extra source passes.
+Existing public-export inventory test still fails. Decision 161 about
+temporary single-feed operands is separate and pending.
+
+161A approved. Add apply_feed_v4 and apply_feed_v6 to Rust and Go
+membership transactions. Apply the same inclusive operations using a
+validated feed as a one-bit operand. Only intern actual results. Keep
+the existing membership and structured APIs unchanged. Preserve current
+family, range, transaction and catalog checks, sparse high-index bits,
+cancellation and canonical empty results. No disk format change.
+
+161A initial paired 200 edits exposed repeated catalog lookups per range.
+Reuse the last validated feed in the current transaction only, after
+checking transaction identity. Clear on rename/delete. Go shares this
+through the bound edit so copied transaction handles cannot retain
+stale entries. Recheck both families and catalog changes.
+
+161A measured after reusing the checked feed reference. Private
+central replay, 120 single-IP edits per feed. Synthetic feed 2181 to
+1949 linked data pages, existing feed 1449 unchanged. All observed
+range counts, membership counts and ID limits matched. Two hundred
+paired edits, warm alternating runs, same release library, compared
+builder to direct: 27.437 to 27.293 s elapsed, 11.93 to 12.02 s CPU,
+1778120 to 1803400 process output blocks. Median 43.9 to 45.7 ms.
+No general throughput or device I/O benefit demonstrated. Direct
+operation avoids unnecessary intermediate ID allocation. Both SDKs
+verified against stored operands for all operations on IPv4 and IPv6
+and tested stale references after rename/delete.
+161A final validation passed 687 enabled Rust/C tests. Go retained the pre-existing TestParityRustSourceExportsAreInventoried failure for 19 earlier exports. Both new methods are inventoried. Local test deployment passed verification over 303489 pages and recorded four applied events.
+
+Dec 30 user requested fixing amplification. The private 161A existing-feed
+replay grew 380 pages between the first and last edit despite free holes.
+Apply the existing v4 reserve rule at close in both writers. After private
+leftovers, move up to four eligible holes into vacant reserve slots using
+only an already private lowest path, avoiding copies, pruning, growth and
+writes to the holes. Keep one bit in the leaf. Preserve checks, ordering,
+readers, dirty-chain accounting, budgets and recovery. No format change.
+Go must stop appending zero-filled reserve pages. Validate on private
+replays before any test-host update.
+Reserve trial 1. Independent file copies over 210 mixed edits still
+grew 158 pages vs 777 before. More than four bitmap copies can be
+required when returning scattered pages. Refill an exhausted reserve
+from the same private path between safe extents before falling back to
+growth. Never recurse into an in-progress bitmap mutation. Also avoid
+copying an unchanged used-ID leaf when dropping a higher subtree. Test
+old leaf identity in both SDKs.
+Dec 30 supporting Go path. Honor the existing lowest reserve fallback
+when the bitmap empties. Validate using the draft limit after growth and
+keep the base roots protected. Require a zero-growth test for fallback.
+Dec 30 private validation. 689 enabled Rust/C passed with rebuilt worker,
+tagged Go bitmap/writer/live and both mixed-live suites passed. Go full
+suite failed the same public inventory test. With independent copies,
+210 alternating mixed edits reduced growth from +777 pages to -379,
+linked pages 212363 to 212219 but output blocks 1864864 to 1892104.
+A further 600 one-IP edits on each warmed copy used 7098 to 6504
+linked pages and 5868 to 6457 separate file ranges. Output blocks rose
+204432 to 243368. Do not deploy this version. The low leaf contains
+only isolated holes. Test the existing contiguous allocation preference
+for reserve refill on already private leaves with adjacent holes.
+Dec 30 adjacency check. On the existing-feed 600-edit result the
+only private nonempty free leaf (1) had 265 isolated holes, zero pairs.
+The next leaf (2) was committed with 2561 disjoint pairs, so a private
+path only cannot select adjacent holes. On mixed result leaf 0 had one
+hole and leaf 2 had 2068 pairs. Current v4 spec requires exhausting the
+lowest nonempty leaf first. Pending user decision on crossing leaf
+boundaries before any further changes. Test host remains at 161A.
+
+162A approved. In Rust and Go select contiguous holes across bitmap
+regions before isolated pages. Keep the earliest suitable region, honor
+continuation, preserve protected-page checks, avoid copying skipped
+paths, and fall back to isolated holes before growth. No new disk fields.
+Compare private single and mixed replays with 161A before deployment.
+162A initial paired 600 edits reduced file runs 5868 to 4039 but
+mixed edits repeatedly searched earlier leaves. Track the first
+unsearched location only within a draft while bits are being removed.
+Any newly freed bit invalidates that search position. Reserve-only
+searches cannot advance the ordinary cursor. Recheck selected pages.
+162A review. Remember when all pairs have been exhausted until a free.
+Keep the refill continuation local. Reuse the checked selected path on
+copy and enforce private bitmap ownership in Go as in Rust. Exercise
+skipped invalid bits, cross-subtree selection and isolated fallback.
+Dec 30 162A implemented and reviewed. Reset the run cursor when freeing,
+remember an isolated-only bitmap within the draft, keep reserve selection
+separate and ensure the height after growth. Go verifies in-place bitmap
+ownership as Rust does. Regression coverage includes skipped protected
+holes, non-copied subtrees, isolated fallback and earlier holes appearing
+mid-draft. 691 enabled Rust/C passed, mixed live passed both directions,
+tagged Go bitmap/writer/live passed. Full Go had the same inventory failure
+with the same 19 older exports. A test initially assumed an emptied leaf
+would go straight to the bitmap. Corrected it to verify scratch reuse first.
+
+Private independent file copies, paired alternating release binaries.
+210 mixed edits, 161A vs 162A including reserve fixes. File change +777
+to -379 pages, linked pages 212363 to 211991, file runs 121657 to 55846,
+output blocks 1905856 to 1839176, CPU 13.75 to 9.10 s, elapsed 17.94 to
+15.90 s, median 42.9 to 29.0 ms. 4499-point median 273.6 to 172.5 ms.
+Separate 1800 existing-feed one-point edits after 120 warm-ups on each
+side, output blocks 508232 to 605856, median per 120 edits 33896 to
+37320 blocks. Linked pages 21328 to 21299 and runs 17608 to 11900.
+Median 12.420 to 11.926 ms, CPU 8.02 to 5.36 s, elapsed 25.86 to
+24.32 s. End size 1055338496 vs 1031528448 bytes. All replay checks
+matched range counts, dictionary sizes and ID limits. Output accounting
+is workload dependent and includes filesystem work. No claim that small
+edits reduce device writes. Test installation only.
+
+Dec 30 user requested isolating the remaining one-point amplification.
+Measure process write accounting around the single Linux sync on private
+copies. Compare identical edits under ordinary Btrfs and a private
+no-CoW diagnostic control. No change to live filesystem, durability,
+database format or production code for this investigation.
+
+Dec 30 isolated process accounting on independent copies of the same
+post-162A database. A private interposer sampled /proc/self/io before and
+after forwarding fsync to the kernel. Discarded first 120 edits including
+a one-time new-inode recovery barrier. All 1800 measured edits per arm
+had one sync and matching range counts, dictionary sizes and ID limits.
+In 4096-byte units, the first normal Btrfs 162A pass charged 71047 total
+including 47888 inside fsync. Of the 23159 outside, 23100 correspond to
+21300 published pages (5400 ranges, 8100 membership, 6000 bitmap, 1800
+retirement) and 1800 headers. Private Btrfs +C diagnostic copy had the
+same 21300 pages and 43627 total including 20456 inside sync. Changing
+file attributes on deployed data is outside scope. Baseline 161A ran
+separately and charged 105103 including 81460 in sync.
+Fresh ext4 copies charged 417513 units for 162A and 316091 for 161A
+with zero in sync. Evicting only the private 162A copy from file cache
+after sync reduced the next 600 edits to 7710 units vs 7700 pages
+including headers. Whole-device counters varied with unrelated activity.
+Neither this process accounting nor page counts measure device traffic.
+Follow-up alternating 15 batches of 120 per build on their now aged
+Btrfs copies. 161A vs 162A had 84015 vs 68201 units, 60268 vs 45076
+inside sync. Worst single sync 7004 vs 44 units. Median batch 5923 vs
+4789 units. Both published 21300 pages and 1800 headers with matching
+per-edit counters. Median 9827 vs 7572 us, elapsed 21.535 vs 14.603 s.
+The earlier 19% regression is not repeatable. Keep 162A. Do not remove
+the sole durable barrier or change filesystem policy based on these data.
+
+Dec 30 user approved investigating linked pages per edit. Compare each
+new ID leaf and bitmap leaf with the preceding generation on private
+copies. Separate ownership changes from inserts, deletions and pure
+pointer updates. Preserve current v4 and live services during analysis.
+
+Dec 30 private release probe paused after every edit. Compared ID records
+by ID against the prior generation and checked membership-used changes,
+final full ID traversal and both bitmap kinds against previous children.
+Two 120-edit passes each copied 117 of 240 free leaves with identical
+final bits. A further 600 distinct point additions paired with removals
+gave 1710 identical out of 3257 copied free leaves. All 232 membership
+bitmap leaf changes flipped one bit. 968 of 1200 edits changed only
+positive counts in the dictionary (490 three-page, 470 five-page,
+8 four-page ID paths). Across all 1200 edits 82 existing IDs saw count
+changes. These are potential page savings, not device measurements.
+Pending design choice before changing allocator, header or SDK semantics.
+
+163A and 164A approved, in that order. For 163A stage a bounded set
+of reader-safe free bits, consult them together with mapped bits under
+the same continuation, pair and isolated ordering, cancel on reuse and
+drain remaining bits through the existing bitmap owner before sealing.
+Use the normal path for larger reclamations. Retain all guards and
+resource bounds. Test both languages and measure before 164A.
+164A will bound positive membership owner-count overrides in the
+unreleased v4 header, fold as needed, and cover proof, validation,
+snapshots and cross-language replay. No production change.
+163A implementation scope. Stage up to 32 page numbers for small
+reader-safe selections with existing leaves. Missing leaves use the
+existing insertion path. Consult the ordered union during search.
+A mapped removal already requires a copy, so first fold additions
+for that leaf to prevent incorrect pruning. Finish leftovers before
+private-page drain. Reserve searches remain private-only and must
+leave a mapped bit. Test cancellation, word boundaries and overflow.
+163A implemented and reviewed. Initial tail guard incorrectly rejected
+a bitmap page at EOF and was restricted to retirement staging. Rebuilt
+the worker after source changes. Independent review identified a masked
+mapped low bit. Added both-language checks and tests. First paired
+release replay before the latter guard hardening, 1200 point edits,
+14200 to 12990 linked pages, median 8076.5 to 7972 us, elapsed 10.995
+to 9.772 s. Mixed 100 edits 98394 to 98409 linked pages, median 25368
+to 24541 us, elapsed 4.906 to 5.211 s. Matched per-edit counters.
+163A validation passed 693 enabled Rust/C tests, mixed live both directions and Go tagged bitmap, writer and live tests. Begin 164A separately.
+
+164A implementation details. Use 128 sorted (u32 ID, u64 absolute count)
+entries starting after a u32 length at 304 in proof-bearing headers.
+That covers the observed 82 IDs with bounded draft and validation state.
+Empty means legacy proof input. Bind nonempty bytes to the proof and
+check zero tail, kind, ID limit, ownership bounds and strict order.
+Keep positive counts in leaves. Buffer small deltas, remove overrides
+on return to base or deletion and fold touched overrides on bulk updates.
+When full use the existing leaf path for additional IDs. Pin validation
+state under the registration gate. Keep normal query metadata small.
+164A review. Compare actual header fingerprints in offline recovery
+ordering, including stale digest with repaired CRC. Require positive
+underlying owners on all overridden delta paths. The old runtime mmap
+probe reused a closed writer. Reopen on each generation. Keep main
+identity inspection behind the writer core per architecture gate.
+164A release comparison with 163A before final validation hardening.
+Over 1200 edits linked pages fell from 12990 to 9010. Median 12492.5
+to 12341 us. Over 100 mixed edits linked pages went from 98409 to
+98202 and median 23223 to 24689.5 us. One sync per update. No device
+or live latency claim. Identical reported range and dictionary totals.
+Final 164A checks passed 697 enabled Rust/C tests including mixed live,
+the Go parent interoperability test and tagged format, bootstrap, writer,
+validation, recovery, live and bitmap packages. Architecture, mmap source,
+mmap runtime and four-target source graph passed. Normal Clippy completed
+with warnings. Strict Clippy stops at the unchanged build.rs line 35.
+The full Go run still fails TestParityRustSourceExportsAreInventoried
+with the same 19 missing earlier exports as 162A. No new public API.
+Final alternating release replay from 162A to 163A plus 164A, excluding
+warmups. Point edits 1200, linked 14200 to 9010, including headers
+15400 to 10210, process writes 53712 to 41094 in 4 KiB units, median
+11947 to 11543.5 us, elapsed 15.265 to 14.967 s. Mixed edits 100,
+linked 98394 to 98202, process writes 107612 to 108094 units, median
+31148.5 to 32811.5 us, elapsed 5.633 to 6.160 s. One sync per edit
+and matching range, dictionary and ID limit counters throughout.
+No demonstrated mixed or device-level speedup. Investigate mixed
+write costs separately. Evidence in private 157a logs and final164 replay.
+Mixed investigation after 164A. Repeat the paired private release
+replay, stratifying by edit size and direction. Compare range path
+coverage to actual published pages and separate sync costs. No live edits.
+Dec 30 mixed review. Repeated 200 synthetic commits per version, 162A
+to 164A median 24455 to 24786 us. Range descent independently matched
+all 131 + 169 and 230 + 3290 branch and leaf writes for 184 and 4499
+scattered edits. Synthetic data is a poor proxy for dictionary churn.
+47 applied names yielded 42 nonempty net changes from the stopped
+pre-164A baseline to subsequent immutable selections. Replay those
+8294 intervals as differences then unions using the release SDK on
+private central copies. Excludes metadata and outer store work.
+Of 28884 changed data pages, 8812 range, 10009 membership ID, 9415
+reverse index and 648 bitmap/retirement. Comparing generations found
+4292 added and 3960 removed IDs and 2613 stored count changes. Estimated
+2644 pages on count-only paths assuming unlimited overrides, ignoring
+branch changes caused by restructuring. No basis to expect large wins
+from expanding the 128-entry table alone. Grouping by 1/4/8 in feed
+name order required 42/11/6 commits and 28884/22331/19063 data pages.
+One extra sync per copied database on first open, consistent with the
+changed file identity. Reflink process writes 67121/74253/26054 in
+4 KiB units and elapsed 7.26/9.22/3.39 seconds are noisy. Do not infer
+device savings or feed latency. No change to scheduling or format.
+Full logical stream of 13565042 IPv4 ranges and resolved feed bitmaps had identical SHA-256 across all three groups.
+Dec 30 user approved investigating dictionary and reverse index
+layout. Measure private generation changes, occupancy and page paths
+on the same real feed sample. Evaluate options without changing the
+format, SDK, scheduling, services or production data.
+Dec 30 layout findings. Compared both trees before and after each of
+42 private SDK commits, starting with 201457 entries. Exact ID leaves
+8767 and branches 1242, reverse leaves 7727 and branches 1688.
+2340 ID leaves and 304 branches belonged only to count changes.
+4053/4292 new records had one stored range owner. That does not imply
+a one-bit membership. Most changes add or remove a combination and
+require updates to both indexes. Keep lowest-first ID allocation
+per binary format line 1223 and used_bitmap.rs lines 35–46.
+
+Modeled fixed sorted leaf boundaries using the initial key population
+and distinct paths touched per commit. No split or physical I/O model.
+Using observed typical fanout, baseline dictionary 19528 vs measured
+19424 pages, modeled peak 2395 vs 2385. One in-file change table
+rewritten each commit and folded every 8 commits including final fold
+estimates 12968 pages and a peak of 4401, with extra reader work.
+A 5-level sorted run model with a full rebuild on overflow estimates
+8702 pages but peak 8007. Six levels never folded during this sample,
+so its apparent savings are misleading. Avoid deferred work here.
+At 50/75/90 percent fill, model 42-byte reverse keys including slot
+10139/8795/8363 pages vs 18-byte keys 7887/7089/6774. Retain the full
+digest in the ID record and full bitmap equality for every candidate.
+Projected total savings about 5–8 percent. No measured latency claim.
+Decision 165 pending for any implementation. No service changes.

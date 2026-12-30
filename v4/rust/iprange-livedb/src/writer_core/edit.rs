@@ -129,6 +129,16 @@ impl<'a> WriterEdit<'a> {
         self.store.add_feed_to_membership(membership, feed)
     }
 
+    pub(crate) fn apply_feed<K: IpKey>(
+        &mut self,
+        from: K,
+        to: K,
+        feed: FeedEntry,
+        operation: MembershipOperation,
+    ) -> Result<bool> {
+        self.store.apply_feed(from, to, feed.index, operation)
+    }
+
     pub(crate) fn apply_membership_v4(
         &mut self,
         from: Ipv4Key,

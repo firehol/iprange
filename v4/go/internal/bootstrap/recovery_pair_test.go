@@ -22,3 +22,20 @@ func TestAdjacentOrderRefusesTransactionWrap(t *testing.T) {
 		t.Fatalf("order %+v, want unproven (the lower transaction cannot wrap)", pair)
 	}
 }
+
+func TestEqualGenerationRequiresSameCountBytes(t *testing.T) {
+	m := format.Meta{AddressFamily: format.AddressFamilyIPv4, ValueKind: format.ValueKindMembership, TxnID: 1, DatabaseID: [16]byte{1}, CommitNonce: [16]byte{2}, MembershipEntryCount: 1, MembershipIDLimit: 2, RangeRecordCount: 3}
+	var proof format.CloseProof
+	proof.Counts.Set(1, 2)
+	h := make([]byte, format.PageSize)
+	if err := m.EncodeClose(h, &proof); err != nil {
+		t.Fatal(err)
+	}
+	a := ClassifyRecoveryMeta(h)
+	format.PutU64(h[312:], 3)
+	format.PutU32(h[252:], format.MetaCRC32C(h))
+	b := ClassifyRecoveryMeta(h)
+	if !a.OrderValid || !b.OrderValid || ClassifyRecoveryMetaPair([2]RecoveryMetaState{a, b}, [2]bool{true, true}).Proven() {
+		t.Fatal("different counts treated as equal")
+	}
+}

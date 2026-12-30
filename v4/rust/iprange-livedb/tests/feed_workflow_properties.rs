@@ -68,8 +68,8 @@ fn randomized_feed_replacement_matches_scalar_sets_and_preserves_other_feed() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
@@ -78,6 +78,7 @@ fn randomized_feed_replacement_matches_scalar_sets_and_preserves_other_feed() {
         .begin_create_feed(name("target"), &cancellation)
         .unwrap();
     finish(target.finish_input().unwrap());
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut other = writer
         .begin_create_feed(name("other"), &cancellation)
         .unwrap();
@@ -111,6 +112,8 @@ fn randomized_feed_replacement_matches_scalar_sets_and_preserves_other_feed() {
             after[from as usize..=to as usize].fill(true);
         }
 
+        let mut writer =
+            LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
         let mut workflow = writer
             .begin_replace_feed(name("target"), &cancellation)
             .unwrap();
@@ -122,8 +125,8 @@ fn randomized_feed_replacement_matches_scalar_sets_and_preserves_other_feed() {
         finish(finished);
         assert_database(&files.main, &after, &other_expected, iteration);
         before = after;
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 }
 
 fn finish(finished: FinishedWorkflow<'_>) {

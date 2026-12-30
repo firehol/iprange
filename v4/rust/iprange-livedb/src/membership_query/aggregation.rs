@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::feed::FeedName;
 use crate::heap::Heap;
 use crate::key::{IpKey, Ipv4Key, Ipv6Key};
-use crate::reader_core::GenerationReader;
+use crate::reader_core::{GenerationReader, MembershipToken};
 
 use super::decode::Scratch;
 use super::scope::ScopeData;
@@ -69,6 +69,11 @@ enum PairPlan {
         totals: Vec<Cardinality129>,
         offsets: Vec<usize>,
     },
+    Target {
+        position: usize,
+        cells: Vec<PairCell>,
+        exclusive: Cardinality129,
+    },
     Listed {
         cells: Vec<PairCell>,
         offsets: Vec<usize>,
@@ -76,6 +81,51 @@ enum PairPlan {
 }
 
 impl MembershipScope<'_> {
+    /// Emit feed totals and target overlaps, returning the number of addresses
+    /// belonging to the target alone within this scope.
+    pub fn aggregate_target<S: MembershipAggregateSink>(
+        &self,
+        target: FeedName,
+        sink: &mut S,
+        cancellation: &CancellationToken,
+    ) -> Result<Cardinality129> {
+        let (_, exclusive) = self.view().run(
+            MembershipAggregationMode::TargetAgainstScope(target),
+            0,
+            None,
+            sink,
+            cancellation,
+        )?;
+        Ok(exclusive)
+    }
+
+    /// Emit totals and every unordered pair in nested scope order (left
+    /// position first, then each later right position). Fill one exclusive
+    /// count per scoped feed in the order of feeds(). Discard output on error.
+    pub fn aggregate_all_with_exclusive<S: MembershipAggregateSink>(
+        &self,
+        exclusive: &mut [Cardinality129],
+        sink: &mut S,
+        cancellation: &CancellationToken,
+    ) -> Result<MembershipAggregationReport> {
+        cancellation.check()?;
+        if exclusive.len() != self.feed_count() {
+            return Err(Error::InvalidArgument(
+                "exclusive counts must match scope length",
+            ));
+        }
+        exclusive.fill(Cardinality129::ZERO);
+        self.view()
+            .run(
+                MembershipAggregationMode::AllPairs,
+                0,
+                Some(exclusive),
+                sink,
+                cancellation,
+            )
+            .map(|(report, _)| report)
+    }
+
     /// Scan this scope once, emit every scoped feed count, and emit requested pairs.
     pub fn aggregate<S: MembershipAggregateSink>(
         &self,
@@ -104,6 +154,18 @@ impl MembershipScopeView<'_> {
         sink: &mut S,
         cancellation: &CancellationToken,
     ) -> Result<MembershipAggregationReport> {
+        self.run(mode, reserved_heap_bytes, None, sink, cancellation)
+            .map(|(report, _)| report)
+    }
+
+    fn run<S: MembershipAggregateSink>(
+        self,
+        mode: MembershipAggregationMode<'_>,
+        reserved_heap_bytes: u64,
+        exclusive: Option<&mut [Cardinality129]>,
+        sink: &mut S,
+        cancellation: &CancellationToken,
+    ) -> Result<(MembershipAggregationReport, Cardinality129)> {
         cancellation.check()?;
         let mut heap = self
             .state
@@ -117,36 +179,48 @@ impl MembershipScopeView<'_> {
         let mut pairs =
             PairPlan::new(self.reader, &self.state.data, mode, &mut heap, cancellation)?;
         let mut scratch = Scratch::new(self.state.data.entries.len(), &mut heap)?;
+        let mut pending = if exclusive.is_some() || matches!(pairs, PairPlan::Target { .. }) {
+            Pending::table(&mut heap, self.reader.membership_entry_count())?
+        } else {
+            Vec::new()
+        };
         let cache_bytes = heap.remaining();
         scratch.enable_cache(&mut heap, cache_bytes)?;
         let (scanned_range_count, scanned_addresses) = match self.state.address_family {
             crate::contract::AddressFamily::Ipv4 => scan::<Ipv4Key>(
-                self.reader,
-                self.state.range_record_count,
-                &self.state.data,
+                self,
                 &mut totals,
                 &mut pairs,
                 &mut scratch,
+                &mut pending,
+                exclusive,
                 cancellation,
             )?,
             crate::contract::AddressFamily::Ipv6 => scan::<Ipv6Key>(
-                self.reader,
-                self.state.range_record_count,
-                &self.state.data,
+                self,
                 &mut totals,
                 &mut pairs,
                 &mut scratch,
+                &mut pending,
+                exclusive,
                 cancellation,
             )?,
         };
         emit_feeds(&self.state.data, &totals, sink, cancellation)?;
         let pair_result_count = pairs.emit(&self.state.data, sink, cancellation)?;
-        Ok(MembershipAggregationReport {
-            scanned_range_count,
-            scanned_addresses,
-            feed_result_count: self.state.data.entries.len() as u64,
-            pair_result_count,
-        })
+        let exclusive = match pairs {
+            PairPlan::Target { exclusive, .. } => exclusive,
+            _ => Cardinality129::ZERO,
+        };
+        Ok((
+            MembershipAggregationReport {
+                scanned_range_count,
+                scanned_addresses,
+                feed_result_count: self.state.data.entries.len() as u64,
+                pair_result_count,
+            },
+            exclusive,
+        ))
     }
 }
 
@@ -224,7 +298,11 @@ impl PairPlan {
                 addresses: Cardinality129::ZERO,
             });
         }
-        Self::listed(cells, scope.entries.len(), heap, cancellation)
+        Ok(Self::Target {
+            position: target,
+            cells,
+            exclusive: Cardinality129::ZERO,
+        })
     }
 
     fn selected(
@@ -331,6 +409,31 @@ impl PairPlan {
                 }
                 Ok(())
             }
+            Self::Target {
+                position,
+                cells,
+                exclusive,
+            } => {
+                if flags[*position] == 0 {
+                    return Ok(());
+                }
+                if present.len() == 1 {
+                    *exclusive = add(*exclusive, count)?;
+                }
+                // Cells follow catalog order, skipping the target itself.
+                for (i, &other) in present.iter().enumerate() {
+                    if i & 4095 == 4095 {
+                        cancellation.check()?;
+                    }
+                    let other = other as usize;
+                    if other != *position {
+                        let cell = &mut cells[other - usize::from(other > *position)];
+                        cell.addresses = add(cell.addresses, count)?;
+                        crate::work::aggregation_contribution(1);
+                    }
+                }
+                Ok(())
+            }
             Self::Listed { cells, offsets } => {
                 for &owner in present {
                     let start = offsets[owner as usize];
@@ -360,20 +463,45 @@ impl PairPlan {
         match self {
             Self::None => Ok(0),
             Self::All { totals, .. } => emit_all_pairs(scope, totals, sink, cancellation),
-            Self::Listed { cells, .. } => emit_listed_pairs(scope, cells, sink, cancellation),
+            Self::Target { cells, .. } | Self::Listed { cells, .. } => {
+                emit_listed_pairs(scope, cells, sink, cancellation)
+            }
         }
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Pending {
+    key: u32,
+    addresses: Cardinality129,
+}
+
+impl Pending {
+    // Accumulate disjoint ranges before reading their shared dictionary entry.
+    // Collisions flush exactly. With no spare budget, use one stack slot.
+    fn table(heap: &mut Heap, entries: u64) -> Result<Vec<Self>> {
+        let capacity = (heap.remaining() / std::mem::size_of::<Self>() as u64)
+            .min(entries.min(65_536).next_power_of_two() * 2);
+        if capacity < 2 {
+            return Ok(Vec::new());
+        }
+        let slots = 1usize << capacity.ilog2();
+        heap.filled(slots, Self::default(), "membership aggregation heap")
+    }
+}
+
 fn scan<K: IpKey>(
-    reader: GenerationReader<'_>,
-    expected_ranges: u64,
-    scope: &ScopeData,
+    view: MembershipScopeView<'_>,
     totals: &mut [Cardinality129],
     pairs: &mut PairPlan,
     scratch: &mut Scratch,
+    pending: &mut [Pending],
+    mut exclusive: Option<&mut [Cardinality129]>,
     cancellation: &CancellationToken,
 ) -> Result<(u64, Cardinality129)> {
+    let reader = view.reader;
+    let scope = &view.state.data;
+    let expected_ranges = view.state.range_record_count;
     if scope.entries.is_empty() {
         if expected_ranges != 0 {
             return Err(Error::Corrupt("an empty catalog has membership ranges"));
@@ -384,27 +512,51 @@ fn scan<K: IpKey>(
     let mut cursor = reader.membership_ranges::<K>()?;
     let mut scanned_range_count = 0u64;
     let mut scanned_addresses = Cardinality129::ZERO;
-    let mut pending_membership = None;
-    let mut pending_addresses = Cardinality129::ZERO;
+    let mut single = [Pending::default()];
+    let slots = if pending.is_empty() {
+        &mut single[..]
+    } else {
+        pending
+    };
+    let mut flush = |slot: Pending| -> Result<()> {
+        if slot.addresses != Cardinality129::ZERO {
+            scratch.load(reader, MembershipToken::new(slot.key), scope, cancellation)?;
+            if let ([only], Some(counts)) = (scratch.present.as_slice(), exclusive.as_deref_mut()) {
+                let count = &mut counts[*only as usize];
+                *count = add(*count, slot.addresses)?;
+            }
+            contribute(totals, pairs, scratch, slot.addresses, cancellation)?;
+        }
+        Ok(())
+    };
     while let Some(range) = cursor.next()? {
         if scanned_range_count & 4095 == 4095 {
             cancellation.check()?;
         }
         let count = range.from.inclusive_cardinality(range.to)?;
-        if pending_membership == Some(range.membership) {
-            pending_addresses = add(pending_addresses, count)?;
+        let key = range.membership.cache_key();
+        let mask = slots.len() - 1;
+        let slot = &mut slots[key as usize & mask];
+        if slot.key != key {
+            flush(*slot)?;
+            *slot = Pending {
+                key,
+                addresses: count,
+            };
         } else {
-            contribute(totals, pairs, scratch, pending_addresses, cancellation)?;
-            scratch.load(reader, range.membership, scope, cancellation)?;
-            pending_membership = Some(range.membership);
-            pending_addresses = count;
+            slot.addresses = add(slot.addresses, count)?;
         }
         scanned_range_count = scanned_range_count
             .checked_add(1)
             .ok_or_else(|| Error::ArithmeticOverflow("membership scan range count"))?;
         scanned_addresses = add(scanned_addresses, count)?;
     }
-    contribute(totals, pairs, scratch, pending_addresses, cancellation)?;
+    for (i, &slot) in slots.iter().enumerate() {
+        if i & 4095 == 0 {
+            cancellation.check()?;
+        }
+        flush(slot)?;
+    }
     cancellation.check()?;
     if scanned_range_count != expected_ranges {
         return Err(Error::Corrupt("membership range count disagrees"));

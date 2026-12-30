@@ -11,12 +11,16 @@ import "github.com/firehol/iprange/v4/go/internal/work"
 // the meta CRC (Rust MetaV4::encode_mapped: encode_fields then
 // crc32c_page_mut_with_zeroed at META_CRC_OFFSET). The caller provides
 // the mapped page of the alternate meta slot.
-func (m *Meta) EncodeMapped(page []byte) error {
+func (m *Meta) EncodeMapped(page []byte) error { return m.EncodeClose(page, nil) }
+func (m *Meta) EncodeClose(page []byte, proof *CloseProof) error {
 	if len(page) != PageSize {
 		return headerErr("meta page not a complete page")
 	}
 	clear(page) // Rust encode_fields page.fill(0): zero the mapped page in place
 	work.BytesZeroed(PageSize)
+	if proof != nil {
+		copy(page[256:], closeMarker)
+	}
 	copy(page[0:8], MainMagic[:])
 	PutU16(page[8:10], MetaSize)
 	page[10] = PageShift
@@ -57,6 +61,14 @@ func (m *Meta) EncodeMapped(page []byte) error {
 	// Bytes [228,256) are the reserved tail plus the checksum field: the
 	// reserved bytes stay zero and the checksum is computed with the
 	// field itself zeroed (MetaCRC32C), then stored.
+	if proof != nil {
+		PutU32(page[264:], proof.head)
+		PutU32(page[268:], proof.count)
+		if err := proof.Counts.write(page); err != nil {
+			return err
+		}
+		copy(page[272:], proof.finish(page))
+	}
 	PutU32(page[252:256], MetaCRC32C(page))
 	// Rust counts every field write through PageMut (contract.rs
 	// MetaV4::encode_fields): 230 moved bytes per encode - magic 8 +

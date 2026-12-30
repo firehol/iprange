@@ -16,6 +16,8 @@ const ALLOCATION: u8 = 2;
 pub(crate) struct Context<'a, S> {
     pub(crate) mapping: &'a Mapping,
     pub(crate) meta: MetaV4,
+    pub(crate) counts: crate::owner_counts::Counts,
+    pub(crate) matched_counts: usize,
     claims: Claims,
     memberships: Option<Table>,
     structures: Option<Table>,
@@ -67,6 +69,8 @@ impl<'a, S: ValidationSink> Context<'a, S> {
             mapping,
             meta,
             claims,
+            counts: Default::default(),
+            matched_counts: 0,
             memberships,
             structures,
             heap_limit: budget.max_heap_bytes,

@@ -54,7 +54,7 @@ func ClassifyRecoveryMetaPair(states [2]RecoveryMetaState, has [2]bool) Recovery
 	}
 	switch {
 	case m0.TxnID == m1.TxnID:
-		if !metaEqual(m0, m1) {
+		if s0.proof != s1.proof || !metaEqual(m0, m1) {
 			return pair
 		}
 		pair.proven = true

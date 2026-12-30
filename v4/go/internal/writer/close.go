@@ -50,6 +50,11 @@ func (c *Core) PrepareClose() (ClosePlan, error) {
 	if c.draft != nil && selected.Meta != c.base.Meta {
 		return ClosePlan{}, &format.Error{Code: format.CodeWrongState, Detail: "committed generation changed before abort cleanup"}
 	}
+	if selected.Meta != c.base.Meta {
+		if err := c.m.VerifyClose(selected.SelectedMetaPage, nil); err != nil {
+			return ClosePlan{}, err
+		}
+	}
 	return ClosePlan{selected: *selected}, nil
 }
 

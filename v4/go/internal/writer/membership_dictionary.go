@@ -385,11 +385,36 @@ func readFoundMembershipWords(store tree.Store, found membershipFound, start uin
 // when the refcount reaches zero (Rust apply_delta +
 // finish_record_removal).
 func applyMembershipDelta(store tree.RetiringStore, state *membershipState, id uint32, change int64) error {
+	return applyEffectiveDelta(store, state, id, change, 0)
+}
+func applyEffectiveDelta(store tree.RetiringStore, state *membershipState, id uint32, change int64, current uint64) error {
+	// A new, unused entry also carries a zero delta and must be removed.
+	if change == 0 {
+		found, err := findMembership(store, state.idRoot, id)
+		if err != nil {
+			return err
+		}
+		if !found.located {
+			return corrupt("membership ID is missing")
+		}
+		if current != 0 && found.record.refcount == 0 {
+			return corrupt("owner override on new membership")
+		}
+		if found.record.refcount != 0 {
+			return nil
+		}
+	}
 	work.MembershipLookup(1)
 	var nextRefcount uint64
 	retired, value, err := tree.MutateLeafU64(idCodec{}, store, &state.idRoot, tree.KeyOfU32(id),
 		membershipRefcountOffset, tree.RetiredPages{}, func(record membershipRecord) (tree.LeafU64Mutation, error) {
-			next, err := changedRefcount(record.refcount, change)
+			if current != 0 && record.refcount == 0 {
+				return tree.LeafU64Mutation{}, corrupt("owner override on new membership")
+			}
+			if current == 0 {
+				current = record.refcount
+			}
+			next, err := changedRefcount(current, change)
 			if err != nil {
 				return tree.LeafU64Mutation{}, err
 			}

@@ -80,8 +80,11 @@ func draftInternMembership[W membershipWords](s *DraftStore, words W) (membershi
 // boolean is Rust's Option: an empty combination reports present=false,
 // never a Some(0) id.
 func (s *DraftStore) combineMemberships(current, supplied, suppliedWords uint32, operation MembershipOperation) (uint32, bool, error) {
+	return s.combineOperand(current, operand{id: supplied, words: suppliedWords}, operation)
+}
+func (s *DraftStore) combineOperand(current uint32, right operand, operation MembershipOperation) (uint32, bool, error) {
 	state := s.membershipState()
-	interned, err := combineMembership(s, &state, &s.combineScratch, current, supplied, suppliedWords, operation)
+	interned, err := combineOperand(s, &state, &s.combineScratch, current, right, operation)
 	if err != nil {
 		return 0, false, err
 	}
@@ -134,8 +137,45 @@ func (s *DraftStore) trackMembershipOwnerRefcount(id uint32, change int64) error
 	return nil
 }
 
-// finishMembershipDeltasWithCheckpoint flushes the pending slots, drains
-// the delta tree in id order applying every change, and verifies the
+func (s *DraftStore) applyOwnerChange(state *membershipState, id uint32, change int64, small bool) error {
+	counts := &s.draft.proof.Counts
+	current := counts.Get(id)
+	if small && change != 0 && uint64(id) < s.draft.base.MembershipIDLimit {
+		found, err := findMembership(s, state.idRoot, id)
+		if err != nil {
+			return err
+		}
+		if !found.located {
+			return corrupt("membership ID is missing")
+		}
+		base := found.record.refcount
+		if base != 0 {
+			effective := current
+			if effective == 0 {
+				effective = base
+			}
+			next, err := changedRefcount(effective, change)
+			if err != nil {
+				return err
+			}
+			if next != 0 {
+				if next == base {
+					next = 0
+				}
+				if counts.Set(id, next) {
+					return nil
+				}
+			}
+		}
+	}
+	if current != 0 && change != 0 {
+		counts.Set(id, 0)
+	}
+	return applyEffectiveDelta(s, state, id, change, current)
+}
+
+// finishMembershipDeltasWithCheckpoint applies buffered or spilled changes
+// in ID order and verifies the
 // dictionary never exceeds its owner count (Rust
 // DraftStore::finish_membership_deltas_with_checkpoint). Non-membership
 // kinds require the delta state empty.
@@ -145,31 +185,51 @@ func (s *DraftStore) finishMembershipDeltasWithCheckpoint(checkpoint func() erro
 	}
 	root := s.draft.membershipDeltaRoot
 	pending := &s.draft.membershipDeltaPending
-	if err := flushMembershipDeltas(s, &root, pending); err != nil {
-		return err
-	}
-	s.draft.membershipDeltaRoot = root
-	if s.draft.membershipDeltaRoot == 0 {
-		return nil
-	}
 	state := s.membershipState()
-	drain, err := newMembershipDeltaDrain(s, s.draft.membershipDeltaRoot)
-	if err != nil {
-		return err
-	}
-	for {
-		if err := checkpoint(); err != nil {
+	if root == 0 {
+		if pending.isEmpty() {
+			return nil
+		}
+		// Preserve tree drain order without allocating a scratch page.
+		slots := pending.slots
+		if pending.used[0] && pending.used[1] && slots[0].id > slots[1].id {
+			slots[0], slots[1] = slots[1], slots[0]
+		}
+		for i, delta := range slots {
+			if !pending.used[i] {
+				continue
+			}
+			if err := checkpoint(); err != nil {
+				return err
+			}
+			if err := s.applyOwnerChange(&state, delta.id, delta.change, true); err != nil {
+				return err
+			}
+		}
+	} else {
+		if err := flushMembershipDeltas(s, &root, pending); err != nil {
 			return err
 		}
-		delta, ok, err := drain.next(s)
+		s.draft.membershipDeltaRoot = root
+
+		drain, err := newMembershipDeltaDrain(s, s.draft.membershipDeltaRoot)
 		if err != nil {
 			return err
 		}
-		if !ok {
-			break
-		}
-		if err := applyMembershipDelta(s, &state, delta.id, delta.change); err != nil {
-			return err
+		for {
+			if err := checkpoint(); err != nil {
+				return err
+			}
+			delta, ok, err := drain.next(s)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				break
+			}
+			if err := s.applyOwnerChange(&state, delta.id, delta.change, false); err != nil {
+				return err
+			}
 		}
 	}
 	s.draft.membershipDeltaRoot = 0
@@ -230,9 +290,8 @@ func (s *DraftStore) addFeedToMembership(base MembershipHandle, feed FeedEntry) 
 // range root/count commit only after the walk succeeds. The checkpoint
 // runs before every cell combination (Rust apply_membership calls the
 // checkpoint inside the transform closure).
-func (s *DraftStore) applyMembership4(from, to key4, member MembershipHandle, operation MembershipOperation, check func() error) (bool, error) {
+func (s *DraftStore) applyMembership4(from, to key4, member operand, operation MembershipOperation, check func() error) (bool, error) {
 	ctx := s.beginRangeEdit4(s.draft.meta.RangeRoot, s.draft.meta.RangeRecordCount)
-	memberID, memberWords := member.stored()
 	changed, err := rangeTransform(ctx, from, to, func(store RangeStore, value optionalValue) (optionalValue, error) {
 		if err := check(); err != nil {
 			return optionalValue{}, err
@@ -241,7 +300,7 @@ func (s *DraftStore) applyMembership4(from, to key4, member MembershipHandle, op
 		if value.present {
 			current = value.value
 		}
-		id, present, err := s.combineMemberships(current, memberID, memberWords, operation)
+		id, present, err := s.combineOperand(current, member, operation)
 		if err != nil {
 			return optionalValue{}, err
 		}
@@ -255,9 +314,8 @@ func (s *DraftStore) applyMembership4(from, to key4, member MembershipHandle, op
 }
 
 // applyMembership6 is the IPv6 form of applyMembership4.
-func (s *DraftStore) applyMembership6(from, to key6, member MembershipHandle, operation MembershipOperation, check func() error) (bool, error) {
+func (s *DraftStore) applyMembership6(from, to key6, member operand, operation MembershipOperation, check func() error) (bool, error) {
 	ctx := s.beginRangeEdit6(s.draft.meta.RangeRoot, s.draft.meta.RangeRecordCount)
-	memberID, memberWords := member.stored()
 	changed, err := rangeTransform(ctx, from, to, func(store RangeStore, value optionalValue) (optionalValue, error) {
 		if err := check(); err != nil {
 			return optionalValue{}, err
@@ -266,7 +324,7 @@ func (s *DraftStore) applyMembership6(from, to key6, member MembershipHandle, op
 		if value.present {
 			current = value.value
 		}
-		id, present, err := s.combineMemberships(current, memberID, memberWords, operation)
+		id, present, err := s.combineOperand(current, member, operation)
 		if err != nil {
 			return optionalValue{}, err
 		}
@@ -284,22 +342,22 @@ func (s *DraftStore) applyMembership6(from, to key6, member MembershipHandle, op
 // the transform runs over the full typed family interval.
 func (s *DraftStore) deleteFeedMembershipDifference(member MembershipHandle, check func() error) (bool, error) {
 	if s.draft.meta.AddressFamily == format.AddressFamilyIPv4 {
-		return s.applyMembership4(key4(0), key4(0xFFFFFFFF), member, MembershipDifference, check)
+		return s.applyMembership4(key4(0), key4(0xFFFFFFFF), operand{id: member.id, words: member.wordCount}, MembershipDifference, check)
 	}
 	max6 := key6{Hi: ^uint64(0), Lo: ^uint64(0)}
-	return s.applyMembership6(key6{}, max6, member, MembershipDifference, check)
+	return s.applyMembership6(key6{}, max6, operand{id: member.id, words: member.wordCount}, MembershipDifference, check)
 }
 
 // applyMembershipV4 applies one membership operation over an inclusive
 // IPv4 interval (Rust DraftStore::apply_membership_v4).
 func (s *DraftStore) applyMembershipV4(from, to uint32, member MembershipHandle, operation MembershipOperation, check func() error) (bool, error) {
-	return s.applyMembership4(key4(from), key4(to), member, operation, check)
+	return s.applyMembership4(key4(from), key4(to), operand{id: member.id, words: member.wordCount}, operation, check)
 }
 
 // applyMembershipV6 applies one membership operation over an inclusive
 // IPv6 interval (Rust DraftStore::apply_membership_v6).
 func (s *DraftStore) applyMembershipV6(fromHi, fromLo, toHi, toLo uint64, member MembershipHandle, operation MembershipOperation, check func() error) (bool, error) {
-	return s.applyMembership6(key6{Hi: fromHi, Lo: fromLo}, key6{Hi: toHi, Lo: toLo}, member, operation, check)
+	return s.applyMembership6(key6{Hi: fromHi, Lo: fromLo}, key6{Hi: toHi, Lo: toLo}, operand{id: member.id, words: member.wordCount}, operation, check)
 }
 
 // deleteCurrentFeedMembership deletes one feed and clears its bit from

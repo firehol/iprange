@@ -5,6 +5,7 @@ use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+mod completion;
 mod header;
 mod slot;
 
@@ -46,55 +47,23 @@ use header::{read_header_mapping, sidecar_length, write_header_mapping};
 /// over an unprotected main locks the next live open out — the sol
 /// gate's round-2 P1).
 pub fn transition_creator_only(main_path: &Path, main: &std::fs::File) -> bool {
-    match path::sidecar_path(main_path) {
-        Ok(sidecar) => {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                if let Ok(file) = std::fs::OpenOptions::new()
-                    .read(true)
-                    .custom_flags(libc::O_NONBLOCK)
-                    .open(&sidecar)
-                {
-                    if let (Ok(metadata), Ok((_, header))) =
-                        (file.metadata(), read_header(&file))
-                    {
-                        if metadata.is_file() {
-                            return header.policy != Policy::Unprotected;
-                        }
-                    }
-                }
-            }
-            #[cfg(not(unix))]
-            {
-                if let Ok(file) = std::fs::File::open(&sidecar) {
-                    if let (Ok(metadata), Ok((_, header))) =
-                        (file.metadata(), read_header(&file))
-                    {
-                        if metadata.is_file() {
-                            return header.policy != Policy::Unprotected;
-                        }
-                    }
-                }
-            }
-        }
-        Err(_) => {}
-    }
-    // Prove the retained descriptor: reopening could follow a substituted path.
-    crate::live_namespace::require_creator_only_file(main).is_ok()
+    recorded_policy(main_path)
+        .unwrap_or_else(|| crate::live_namespace::require_creator_only_file(main).is_ok())
 }
 
-
 pub fn source_creator_only(main: &Path) -> bool {
-    let sidecar = match path::sidecar_path(main) {
-        Ok(sidecar) => sidecar,
-        Err(_) => return crate::creator_only_requested(),
-    };
+    recorded_policy(main).unwrap_or_else(crate::creator_only_requested)
+}
+
+fn recorded_policy(main: &Path) -> Option<bool> {
+    let sidecar = path::sidecar_path(main).ok()?;
+    #[cfg(target_os = "linux")]
+    let (sidecar, expected) = crate::live_lifecycle::registry::resolve(main, sidecar).ok()?;
     // Prompt open (O_NONBLOCK): a FIFO planted at the sidecar name must
     // refuse instead of wedging the calling request thread; regular
     // files ignore the flag. The regular-file check then rejects any
     // non-regular node the open reached.
-    let file = match {
+    let file = {
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -107,18 +76,17 @@ pub fn source_creator_only(main: &Path) -> bool {
         {
             std::fs::File::open(&sidecar)
         }
-    } {
-        Ok(file) => file,
-        Err(_) => return crate::creator_only_requested(),
-    };
-    match file.metadata() {
-        Ok(metadata) if metadata.is_file() => {}
-        _ => return crate::creator_only_requested(),
     }
-    match read_header(&file) {
-        Ok((_, header)) => header.policy != Policy::Unprotected,
-        Err(_) => crate::creator_only_requested(),
+    .ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
     }
+    let (_, header) = read_header(&file).ok()?;
+    #[cfg(target_os = "linux")]
+    if expected.is_some_and(|id| id != u128::from_be_bytes(header.sidecar_id)) {
+        return None;
+    }
+    Some(header.policy != Policy::Unprotected)
 }
 
 #[derive(Debug)]
@@ -231,7 +199,7 @@ impl Sidecar {
     }
 
     fn initialize(&self, state: State) -> Result<()> {
-        let length = sidecar_length(self.header.capacity)?;
+        let length = sidecar_length(self.header.capacity)? + completion::SIZE as u64;
         self.file.set_len(length)?;
         {
             let mut guard = self.raw_mapping_guard()?;
@@ -260,7 +228,13 @@ impl Sidecar {
 
     pub(crate) fn open(main: &Path, database_id: [u8; 16]) -> Result<Self> {
         let path = path::canonical_sidecar(main)?;
+        #[cfg(target_os = "linux")]
+        let (path, expected) = crate::live_lifecycle::registry::resolve(main, path)?;
         let (sidecar, state) = Self::open_at(path, database_id)?;
+        #[cfg(target_os = "linux")]
+        if expected.is_some_and(|id| id != u128::from_be_bytes(sidecar.header.sidecar_id)) {
+            return Err(Error::WrongMode("registration identity changed"));
+        }
         if state != State::Ready {
             return Err(Error::WrongState("reader table is not ready"));
         }
@@ -281,8 +255,9 @@ impl Sidecar {
         let file = live_namespace::open_rw(&path)?;
         let identity = live_namespace::identity(&file)?;
         let (state, header) = read_source_header(&file)?;
-        let length = sidecar_length(header.capacity)?;
-        if file.metadata()?.len() != length {
+        let prefix = sidecar_length(header.capacity)?;
+        let length = file.metadata()?.len();
+        if length != prefix && length != prefix + completion::SIZE as u64 {
             return Err(Error::Corrupt("reader table length is invalid"));
         }
         live_cleanup::require_available(

@@ -52,8 +52,8 @@ fn slice_ingestion_and_finish_allocate_nothing_per_record() {
         ValueTag::new(b"direct").unwrap(),
         1,
         &crate::CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let budget = TransactionBudget {
         max_heap_bytes: 1,
@@ -97,8 +97,14 @@ fn slice_ingestion_and_finish_allocate_nothing_per_record() {
     let (commit, work) = crate::work::measure(|| prepared.commit());
     commit.unwrap();
     assert!(work.pages_sealed > 0);
-    assert_eq!(work.mapping_flushes, 2);
-    assert_eq!(work.file_syncs, 2);
+    assert_eq!(
+        work.mapping_flushes,
+        if cfg!(target_os = "linux") { 0 } else { 2 }
+    );
+    assert_eq!(
+        work.file_syncs,
+        if cfg!(target_os = "linux") { 1 } else { 2 }
+    );
     writer.close().unwrap();
 }
 
@@ -113,8 +119,8 @@ fn first_seen_ingestion_and_merge_allocate_nothing_per_record() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let budget = TransactionBudget {
         max_heap_bytes: 1,
@@ -145,6 +151,7 @@ fn first_seen_ingestion_and_merge_allocate_nothing_per_record() {
         }
         FinishedWorkflow::NoChange(_) => panic!("initial first-seen refresh changed nothing"),
     }
+    writer = LiveWriter::open(&files.main, budget, &CancellationToken::new()).unwrap();
 
     let mut refresh = writer.begin_first_seen_refresh(20, &cancellation).unwrap();
     let ((result, work), allocations) =
@@ -184,8 +191,8 @@ fn last_seen_ingestion_and_merge_allocate_nothing_per_record() {
         ValueTag::LAST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let budget = TransactionBudget {
         max_heap_bytes: 1,
@@ -213,6 +220,7 @@ fn last_seen_ingestion_and_merge_allocate_nothing_per_record() {
         .unwrap();
     seed.add_ranges_v4_slice(&first).unwrap();
     changed(seed.finish_input().unwrap()).commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget, &CancellationToken::new()).unwrap();
 
     let mut refresh = writer
         .begin_last_seen_refresh(20, 10, &cancellation)
@@ -254,8 +262,8 @@ fn reclamation_counts_each_released_page_once() {
         ValueTag::new(b"direct").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let budget = TransactionBudget {
         max_heap_bytes: 1,
@@ -269,11 +277,13 @@ fn reclamation_counts_each_released_page_once() {
     let mut first = writer.begin_direct_transaction(&cancellation).unwrap();
     first.assign_v4(Ipv4Key(10), Ipv4Key(20), 1).unwrap();
     first.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget, &cancellation).unwrap();
     let mut second = writer.begin_direct_transaction(&cancellation).unwrap();
     let (result, work) = crate::work::measure(|| second.assign_v4(Ipv4Key(12), Ipv4Key(18), 2));
     result.unwrap();
     assert_eq!(work.pages_copied, 1);
     second.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget, &cancellation).unwrap();
 
     let (result, work) = crate::work::measure(|| writer.reclaim(10, 10_000, &cancellation));
     let ReclaimResult::Commit { page_count, .. } = result.unwrap() else {

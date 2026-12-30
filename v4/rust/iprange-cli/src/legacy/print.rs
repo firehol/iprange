@@ -316,11 +316,15 @@ pub fn print_set<F: FamilyImpl, W: io::Write>(
         let mut prefixes = 0usize;
         if options.print.mode == PrintMode::Cidr {
             crate::legacy::argv::eprint_line("");
-            crate::legacy::argv::eprint_line(&format!("{total} printed CIDRs, break down by prefix:"));
+            crate::legacy::argv::eprint_line(&format!(
+                "{total} printed CIDRs, break down by prefix:"
+            ));
             let mut total_cidrs: u128 = 0;
             for (prefix, &count) in counters.iter().enumerate() {
                 if count > 0 {
-                    crate::legacy::argv::eprint_line(&format!("\t- prefix /{prefix} counts {count} entries"));
+                    crate::legacy::argv::eprint_line(&format!(
+                        "\t- prefix /{prefix} counts {count} entries"
+                    ));
                     total_cidrs += count as u128;
                     prefixes += 1;
                 }

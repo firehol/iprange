@@ -7,6 +7,7 @@
 package live
 
 import (
+	"crypto/sha256"
 	"os"
 
 	"github.com/firehol/iprange/v4/go/internal/fault"
@@ -109,6 +110,7 @@ func (s *Sidecar) initializeCreating() error {
 	if err != nil {
 		return err
 	}
+	length += sha256.Size
 	if err := s.file.Truncate(int64(length)); err != nil {
 		return &format.Error{Code: format.CodeIO, Detail: "reader table resize: " + err.Error()}
 	}
@@ -219,7 +221,9 @@ func openAny(path string) (*Sidecar, sidecarState, error) {
 		file.Close()
 		return nil, 0, &format.Error{Code: format.CodeIO, Detail: "stat: " + err.Error()}
 	}
-	if st.Size() != int64(length) {
+	if st.Size() == int64(length)+sha256.Size {
+		length += sha256.Size
+	} else if st.Size() != int64(length) {
 		file.Close()
 		return nil, 0, &format.Error{Code: format.CodeFormatInvalid, Detail: "reader table length is invalid"}
 	}

@@ -53,8 +53,8 @@ fn empty_immutable_database_validates_explicitly() {
         ValueTag::FIRST_SEEN,
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     assert_eq!(created.state, CreationState::Created);
     fs::copy(&paths.live, &paths.snapshot).unwrap();
@@ -89,8 +89,8 @@ fn populated_direct_database_validates_explicitly() {
         ValueTag::FIRST_SEEN,
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&paths.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -120,8 +120,8 @@ fn populated_membership_database_validates_all_indexes() {
         ValueTag::new(b"membership").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&paths.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -171,8 +171,8 @@ fn page_crc_damage_is_a_factual_invalid_report() {
         ValueTag::FIRST_SEEN,
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&paths.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -227,8 +227,8 @@ fn live_current_validation_pins_and_releases_its_reader_slot() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&paths.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -271,8 +271,8 @@ fn live_validation_checks_cancellation_across_reader_capacity() {
         ValueTag::FIRST_SEEN,
         64,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let polls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&polls);
@@ -371,8 +371,8 @@ fn terminal_sink_result_wins_over_a_later_sidecar_sigbus() {
             ValueTag::FIRST_SEEN,
             1,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         let mut writer =
             LiveWriter::open(&paths.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -385,6 +385,7 @@ fn terminal_sink_result_wins_over_a_later_sidecar_sigbus() {
 
         let root = selected_range_root(&paths.live);
         let mut main = OpenOptions::new().write(true).open(&paths.live).unwrap();
+        let original = fs::read(&paths.live).unwrap()[root as usize * 4096 + 100];
         main.seek(SeekFrom::Start(u64::from(root) * 4096 + 100))
             .unwrap();
         main.write_all(&[0x5a]).unwrap();
@@ -443,6 +444,12 @@ fn terminal_sink_result_wins_over_a_later_sidecar_sigbus() {
             .unwrap()
             .set_len(sidecar_len)
             .unwrap();
+        // Clearing the trailer forces cold verification before a new claim.
+        assert!(LiveReader::open(&paths.live, &CancellationToken::new()).is_err());
+        main.seek(SeekFrom::Start(u64::from(root) * 4096 + 100))
+            .unwrap();
+        main.write_all(&[original]).unwrap();
+        main.sync_all().unwrap();
         let mut reader = LiveReader::open(&paths.live, &CancellationToken::new()).unwrap();
         reader.close().unwrap();
     }
@@ -459,8 +466,8 @@ fn bound_live_database_can_report_an_unselectable_bootstrap() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut file = OpenOptions::new()
         .read(true)
@@ -531,4 +538,71 @@ fn remove_pair(path: &Path) {
     let mut sidecar = path.as_os_str().to_os_string();
     sidecar.push(".readers");
     let _ = fs::remove_file(sidecar);
+}
+
+#[test]
+fn live_owner_counts_survive_reopen_and_return_to_base() {
+    let paths = Paths::new("owner-counts");
+    let cancel = CancellationToken::new();
+    create_live(
+        &paths.live,
+        AddressFamily::Ipv4,
+        ValueKind::Membership,
+        iprange_livedb::StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        4,
+        &cancel,
+        true,
+    )
+    .unwrap();
+    let mut original = None;
+    for (i, (key, expected)) in [(10, 0u64), (20, 2), (30, 3), (30, 2), (20, 0), (10, 0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut writer = LiveWriter::open(&paths.live, transaction_budget(), &cancel).unwrap();
+        let mut tx = writer.begin_membership_transaction(&cancel).unwrap();
+        let feed = tx.ensure_feed(FeedName::new("alpha").unwrap()).unwrap();
+        let op = if i < 3 {
+            MembershipOperation::Union
+        } else {
+            MembershipOperation::Difference
+        };
+        assert!(tx
+            .apply_feed_v4(Ipv4Key(key), Ipv4Key(key), feed, op)
+            .unwrap());
+        tx.commit().unwrap();
+        writer.close().unwrap();
+        let mut file = fs::File::open(&paths.live).unwrap();
+        let mut field = |at| {
+            file.seek(SeekFrom::Start(at)).unwrap();
+            let mut b = [0; 8];
+            file.read_exact(&mut b).unwrap();
+            u64::from_le_bytes(b)
+        };
+        let slot = if field(48) > field(4096 + 48) {
+            0
+        } else {
+            4096
+        };
+        let root = field(slot + 160);
+        if i < 5 {
+            assert_eq!(*original.get_or_insert(root), root);
+        }
+        assert_eq!(field(slot + 304) as u32, u32::from(expected != 0));
+        assert_eq!(field(slot + 312), expected);
+        let result = validate(
+            &paths.live,
+            ValidationMode::LiveCurrent,
+            &ValidationBudget::heap_only(1024 * 1024, 2),
+            &cancel,
+            &mut |finding: &iprange_livedb::validation::ValidationFinding| panic!("{finding:?}"),
+        )
+        .unwrap();
+        assert!(result.valid);
+        if i == 2 {
+            fs::copy(&paths.live, &paths.snapshot).unwrap();
+            assert!(validate_clean(&paths.snapshot).valid);
+        }
+    }
 }

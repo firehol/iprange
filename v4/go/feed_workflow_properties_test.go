@@ -184,6 +184,7 @@ func TestRandomizedFeedReplacementMatchesScalarSetsAndPreservesOtherFeed(t *test
 		t.Fatal(err)
 	}
 	feedPropertyFinish(t, finished, "create target")
+	w = openTestGeneration(t, path)
 	create, err = w.BeginCreateFeed(otherName, cancellation)
 	if err != nil {
 		t.Fatal(err)

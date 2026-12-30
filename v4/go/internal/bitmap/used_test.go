@@ -271,9 +271,13 @@ func TestMembershipLimitAndRootLevelShrinkWithTheHighestID(t *testing.T) {
 	if err := m.RetirePages(*retired); err != nil {
 		t.Fatal(err)
 	}
+	before := len(m.pages)
 	limit, err := ShrinkMembership(m, &root, 32_002)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(m.pages) != before || format.U64(m.pages[root][format.HeaderBorn:]) != 1 {
+		t.Fatal("unchanged leaf was copied")
 	}
 	if limit != 2 {
 		t.Fatalf("shrunk limit = %d, want 2", limit)

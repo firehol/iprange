@@ -105,3 +105,29 @@ fn unreadable_current_does_not_promote_the_previous_meta() {
     );
     assert!(candidates[1].is_none());
 }
+
+#[test]
+fn equal_generation_with_different_count_bytes_is_unordered() {
+    let mut meta = empty_direct_meta(1);
+    meta.value_kind = crate::contract::ValueKind::Membership;
+    meta.membership_entry_count = 1;
+    meta.membership_id_limit = 2;
+    meta.range_record_count = 3;
+    let state = |count: u64| {
+        let mut page = [0; PAGE_SIZE];
+        meta.encode_into(&mut page);
+        page[256..264].copy_from_slice(crate::close_proof::MARK);
+        page[304] = 1;
+        page[308] = 1;
+        page[312..320].copy_from_slice(&count.to_le_bytes());
+        let crc = crate::crc32c::crc32c_with_zeroed(&page, 252, 4).unwrap();
+        page[252..256].copy_from_slice(&crc.to_le_bytes());
+        let state = crate::bootstrap::classify_recovery_meta(&page);
+        assert!(state.order.is_ok());
+        Some(state)
+    };
+    assert_eq!(
+        ClassifiedMetas::new([state(2), state(3)]).order,
+        GenerationOrder::Unproven
+    );
+}

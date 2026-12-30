@@ -30,14 +30,15 @@ const (
 // operand is read in HASH_WORDS-sized chunks and folded per word, so the
 // combination never materializes a bitmap in owned memory.
 type combinedWords struct {
-	store      tree.Store
-	idRoot     uint32
-	leftID     uint32
-	leftWords  uint32
-	rightID    uint32
-	rightWords uint32
-	operation  MembershipOperation
-	wordCount  uint32
+	feedOperand bool
+	store       tree.Store
+	idRoot      uint32
+	leftID      uint32
+	leftWords   uint32
+	rightID     uint32
+	rightWords  uint32
+	operation   MembershipOperation
+	wordCount   uint32
 }
 
 func (c *combinedWords) WordCount() uint32 { return c.wordCount }
@@ -51,7 +52,11 @@ func (c *combinedWords) ReadChunk(start uint32) (words [membershipChunkWords]uin
 		return words, 0, err
 	}
 	var right [membershipChunkWords]uint64
-	if err := readMembershipOperand(c.store, c.idRoot, c.rightID, c.rightWords, start, right[:]); err != nil {
+	if c.feedOperand {
+		if at := c.rightID / 64; at >= start && at-start < count {
+			right[at-start] = 1 << (c.rightID % 64)
+		}
+	} else if err := readMembershipOperand(c.store, c.idRoot, c.rightID, c.rightWords, start, right[:]); err != nil {
 		return words, 0, err
 	}
 	applyMembershipWords(words[:], right[:], c.operation)
@@ -63,18 +68,33 @@ func (c *combinedWords) ReadChunk(start uint32) (words [membershipChunkWords]uin
 // membership_dictionary::combine): identity shortcuts first, then the
 // canonical trailing-word count, then the intern.
 func combineMembership(store tree.RetiringStore, state *membershipState, scratch *combinedWords, leftID, rightID, rightWords uint32, operation MembershipOperation) (membershipInterned, error) {
+	return combineOperand(store, state, scratch, leftID, operand{id: rightID, words: rightWords}, operation)
+}
+
+// An operand is either a stored membership or a validated feed index.
+type operand struct {
+	id, words uint32
+	feed      bool
+}
+
+func combineOperand(store tree.RetiringStore, state *membershipState, scratch *combinedWords, leftID uint32, right operand, operation MembershipOperation) (membershipInterned, error) {
+	rightID, rightWords := right.id, right.words
 	work.MembershipCombination(1)
 	leftWords, err := storedMembershipWordCount(store, state.idRoot, leftID)
 	if err != nil {
 		return membershipInterned{}, err
 	}
-	if err := requireMembershipWords(store, state.idRoot, rightID, rightWords); err != nil {
-		return membershipInterned{}, err
+	if right.feed {
+		rightWords = rightID/64 + 1
+	} else {
+		if err := requireMembershipWords(store, state.idRoot, rightID, rightWords); err != nil {
+			return membershipInterned{}, err
+		}
+		if result, ok := membershipIdentity(leftID, leftWords, rightID, rightWords, operation); ok {
+			return result, nil
+		}
 	}
-	if result, ok := membershipIdentity(leftID, leftWords, rightID, rightWords, operation); ok {
-		return result, nil
-	}
-	*scratch = combinedWords{
+	*scratch = combinedWords{feedOperand: right.feed,
 		store:      store,
 		idRoot:     state.idRoot,
 		leftID:     leftID,

@@ -78,8 +78,8 @@ fn create(path: &Path, capacity: u32) {
         ValueTag::FIRST_SEEN,
         capacity,
         &crate::CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     assert_eq!(result.state, CreationState::Created);
 }
@@ -321,6 +321,7 @@ fn reclamation_crashes_preserve_a_complete_readable_generation() {
         let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
         transaction.assign_v4(Ipv4Key(10), Ipv4Key(20), 1).unwrap();
         transaction.commit().unwrap();
+        writer = LiveWriter::open(&files.0, budget(), &crate::CancellationToken::new()).unwrap();
         let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
         transaction.assign_v4(Ipv4Key(12), Ipv4Key(18), 2).unwrap();
         transaction.commit().unwrap();
@@ -354,10 +355,10 @@ fn crash_child() {
         }
         "shrink" => {
             let token = CancellationToken::new();
-            let mut writer = LiveWriter::open(&path, budget(), &token).unwrap();
             // The high pages of the initial generation may still be retired
             // by the first update. They become reusable on the next draft.
             for value in 123..131 {
+                let mut writer = LiveWriter::open(&path, budget(), &token).unwrap();
                 let mut tx = writer.begin_direct_transaction(&token).unwrap();
                 tx.assign_v4(Ipv4Key(10), Ipv4Key(20), value).unwrap();
                 let result = tx.commit().unwrap();
@@ -429,10 +430,12 @@ fn shrinking_commit_survives_both_sides_of_truncation() {
             tx.assign_v4(Ipv4Key(n), Ipv4Key(n), 1).unwrap();
         }
         tx.commit().unwrap();
+        writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
         let mut pinned = LiveReader::open(&files.0, &token).unwrap();
         let mut tx = writer.begin_direct_transaction(&token).unwrap();
         tx.clear_v4(Ipv4Key(0), Ipv4Key(4095)).unwrap();
         tx.commit().unwrap();
+        writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
         let mut tx = writer.begin_direct_transaction(&token).unwrap();
         tx.assign_v4(Ipv4Key(10000), Ipv4Key(10000), 2).unwrap();
         tx.commit().unwrap();
@@ -445,9 +448,9 @@ fn shrinking_commit_survives_both_sides_of_truncation() {
         } else {
             let remap = point == "remap";
             crate::fault::TRIM_FAILURE.with(|fail| fail.set(Some(remap)));
-            let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
             let mut failed = false;
             for value in 123..131 {
+                let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
                 let mut tx = writer.begin_direct_transaction(&token).unwrap();
                 tx.assign_v4(Ipv4Key(10), Ipv4Key(20), value).unwrap();
                 let result = tx.commit().unwrap();
@@ -464,12 +467,12 @@ fn shrinking_commit_survives_both_sides_of_truncation() {
                         assert!(tail.committed_target_length < before);
                     }
                     assert!(writer.begin_direct_transaction(&token).is_err());
+                    assert_eq!(writer.close().unwrap().outcome, crate::CloseOutcome::Closed);
                     break;
                 }
             }
             crate::fault::TRIM_FAILURE.with(|fail| fail.set(None));
             assert!(failed);
-            assert_eq!(writer.close().unwrap().outcome, crate::CloseOutcome::Closed);
         }
         let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
         writer.close().unwrap();
@@ -499,4 +502,39 @@ fn shrinking_commit_survives_both_sides_of_truncation() {
             .valid
         );
     }
+}
+
+#[test]
+fn incomplete_publication_blocks_admission_and_preserves_tail() {
+    let files = Pair::new("incomplete-close");
+    create(&files.0, 1);
+    run_child(&files.0, "commit", Some("commit.after_meta_write"));
+    let token = CancellationToken::new();
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&files.0)
+        .unwrap();
+    let len = file.metadata().unwrap().len();
+    file.set_len(len + 4096).unwrap();
+    let mut map = crate::mapping::Mapping::read_write(file, len).unwrap();
+    let header = map.page(0, 2).unwrap();
+    assert!(crate::close_proof::marked(header));
+    let n = crate::contract::u32_le(header, crate::close_proof::HEAD);
+    let mut page = map.page_mut(n, len / 4096).unwrap();
+    let v = page.view().byte(100).unwrap();
+    page.set_byte(100, v ^ 1).unwrap();
+    crate::page_checksum::seal_mapped(&mut page).unwrap();
+    assert!(LiveReader::open(&files.0, &token).is_err());
+    assert!(LiveWriter::open(&files.0, budget(), &token).is_err());
+    assert_eq!(map.file().metadata().unwrap().len(), len + 4096);
+    let mut page = map.page_mut(n, len / 4096).unwrap();
+    page.set_byte(100, v).unwrap();
+    crate::page_checksum::seal_mapped(&mut page).unwrap();
+    drop(map);
+    let mut writer = LiveWriter::open(&files.0, budget(), &token).unwrap();
+    writer.close().unwrap();
+    let mut reader = LiveReader::open(&files.0, &token).unwrap();
+    assert_eq!(reader.lookup_direct_v4(Ipv4Key(10)).unwrap(), Some(123));
+    reader.close().unwrap();
 }

@@ -89,9 +89,8 @@ func TestPublicLiveFeedWorkflowEndToEnd(t *testing.T) {
 	if _, err := finished.Commit(); !isPubCode(err, ErrorNoPendingTransaction) {
 		t.Fatalf("second commit = %v, want no pending transaction", err)
 	}
-	// The writer stayed healthy and clean after the commit.
-	if err := w.Abort(); !isPubCode(err, ErrorNoPendingTransaction) {
-		t.Fatalf("abort after commit = %v, want no pending transaction", err)
+	if err := w.Abort(); !isPubCode(err, ErrorWrongState) {
+		t.Fatalf("abort after commit = %v, want a closed writer", err)
 	}
 	if _, err := w.Close(); err != nil {
 		t.Fatal(err)
@@ -174,6 +173,7 @@ func TestPublicLiveFeedLifecycle(t *testing.T) {
 	if result, err := first.Commit(); err != nil || result.Status != CommitCommitted {
 		t.Fatalf("create commit: %v (result %+v)", err, result)
 	}
+	w = openTestGeneration(t, main)
 	second, err := w.BeginCreateFeed(feedName(t, "second"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +189,7 @@ func TestPublicLiveFeedLifecycle(t *testing.T) {
 		t.Fatalf("second create commit: %v (result %+v)", err, result)
 	}
 
+	w = openTestGeneration(t, main)
 	renamed, err := w.RenameFeed(feedName(t, "first"), feedName(t, "renamed"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +200,7 @@ func TestPublicLiveFeedLifecycle(t *testing.T) {
 	// The rename is proven only through the next committed generation
 	// (the snapshot at the end of the test); the live base is
 	// coordination-owned while the workflow draft is open.
+	w = openTestGeneration(t, main)
 	replaced, err := w.BeginReplaceFeed(feedName(t, "renamed"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +215,7 @@ func TestPublicLiveFeedLifecycle(t *testing.T) {
 	if result, err := replacement.Commit(); err != nil || result.Status != CommitCommitted {
 		t.Fatalf("replace commit: %v (result %+v)", err, result)
 	}
+	w = openTestGeneration(t, main)
 	deleted, err := w.DeleteFeed(feedName(t, "second"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -319,8 +322,8 @@ func TestPublicLiveDirectWorkflowSurface(t *testing.T) {
 	if result, err := finishedRefresh.Commit(); err != nil || result.Status != CommitCommitted {
 		t.Fatalf("first-seen commit: %v (result %+v)", err, result)
 	}
-	if err := w.Abort(); !isPubCode(err, ErrorNoPendingTransaction) {
-		t.Fatalf("abort after first-seen commit = %v, want no pending transaction", err)
+	if err := w.Abort(); !isPubCode(err, ErrorWrongState) {
+		t.Fatalf("abort after first-seen commit = %v, want a closed writer", err)
 	}
 	if _, err := w.Close(); err != nil {
 		t.Fatal(err)

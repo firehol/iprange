@@ -1,15 +1,8 @@
 //go:build v4work
 
-// Necessary-work pins for the public named-feed workflows (SOW-0025
-// slice B), mirroring the three Rust feed_workflow_tests.rs vectors with
-// crate::work::measure: begin interns the feed and its member exactly
-// once; the 1000-record slice ingestion coalesces with zero membership
-// work and zero output passes; the ordered empty-map finish rescans the
-// completed private ranges once and spills each refcount delta once; the
-// second-feed merge performs range-proportional refcount and delta-tree
-// work; and replace/rename/delete look the catalog up exactly once per
-// proven name. The fixtures are frozen, so the exact counter deltas are
-// stable; a change that adds or removes hot-path work is visible.
+// These named-feed fixtures mirror the Rust work counters. Empty-map
+// creation finishes from the pending buffer. Larger merges may spill
+// aggregated changes to a private tree. Catalog lookups are per name.
 
 package iprangedb
 
@@ -97,11 +90,8 @@ func TestWorkSliceIngestionPins(t *testing.T) {
 	}
 }
 
-// TestWorkEmptyMapFinishPins pins the Rust finish_input vector of the
-// ordered empty-map creation: one refcount-charged tree lookup, one
-// ordered rescan source pass, no output pass, the sealed constant ranges
-// counted as emitted without being consumed again, and each refcount
-// delta spilled exactly once.
+// TestWorkEmptyMapFinishPins requires one refcount lookup, no
+// range rescan and no temporary tree for a buffered change.
 func TestWorkEmptyMapFinishPins(t *testing.T) {
 	requireLiveCreation(t)
 	path := testFeedMembership(t)
@@ -128,8 +118,8 @@ func TestWorkEmptyMapFinishPins(t *testing.T) {
 	if snap.TreeLookups != 1 {
 		t.Fatalf("empty-map finish tree lookups = %d, want 1", snap.TreeLookups)
 	}
-	if snap.SourcePasses != 1 {
-		t.Fatalf("empty-map finish source passes = %d, want 1 (ordered rescan)", snap.SourcePasses)
+	if snap.SourcePasses != 0 {
+		t.Fatalf("empty-map finish source passes = %d, want 0", snap.SourcePasses)
 	}
 	if snap.OutputPasses != 0 {
 		t.Fatalf("empty-map finish output passes = %d, want 0", snap.OutputPasses)
@@ -149,8 +139,8 @@ func TestWorkEmptyMapFinishPins(t *testing.T) {
 	if snap.MembershipRefcountBatches != 1 {
 		t.Fatalf("empty-map finish refcount batches = %d, want 1", snap.MembershipRefcountBatches)
 	}
-	if snap.MembershipDeltaSpills != 1 {
-		t.Fatalf("empty-map finish delta spills = %d, want 1", snap.MembershipDeltaSpills)
+	if snap.MembershipDeltaSpills != 0 {
+		t.Fatalf("empty-map finish delta spills = %d, want 0", snap.MembershipDeltaSpills)
 	}
 	if err := finished.Abort(); err != nil {
 		t.Fatal(err)
@@ -189,6 +179,11 @@ func TestWorkSecondFeedMergePins(t *testing.T) {
 		t.Fatalf("first feed commit = %v, want committed", result.Status)
 	}
 
+	w, err = OpenLiveWriter(path, DefaultBudget(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
 	second, err := w.BeginCreateFeed(feedName(t, "second"), cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +239,11 @@ func TestWorkFeedLifecycleLookupPins(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	w, err = OpenLiveWriter(path, DefaultBudget(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
 	work.Reset()
 	replace, err := w.BeginReplaceFeed(name, cancellation)
 	if err != nil {

@@ -10,7 +10,6 @@ package writer
 
 import (
 	"github.com/firehol/iprange/v4/go/internal/bitmap"
-	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/retire"
 	"github.com/firehol/iprange/v4/go/internal/work"
 )
@@ -68,6 +67,14 @@ func (s *DraftStore) PrepareWithCheckpoint(checkpoint func() error) error {
 	}
 	if checkpoint != nil {
 		if err := checkpoint(); err != nil {
+			return err
+		}
+	}
+	for bit := s.draft.freeCursor.PopPending(); bit != 0; bit = s.draft.freeCursor.PopPending() {
+		if err := check(); err != nil {
+			return err
+		}
+		if err := s.freeOne(bit); err != nil {
 			return err
 		}
 	}
@@ -132,69 +139,65 @@ func (s *DraftStore) drainPrivateStack(checkpoint func() error) error {
 	return nil
 }
 
-// replenishReserve fills every empty allocator-reserve slot from the
-// private stack or the file tail, zeroing fresh tail pages (Rust
-// DraftStore::replenish_reserve).
+// Keep unused private pages available for the next bitmap copy.
 func (s *DraftStore) replenishReserve() error {
-	for i := 0; i < len(s.draft.meta.AllocatorReserve); i++ {
-		if s.draft.meta.AllocatorReserve[i] != 0 {
-			continue
-		}
+	for i, slot := range s.draft.meta.AllocatorReserve {
 		if s.draft.privateHead == 0 {
-			pageNumber, err := s.allocateTail()
-			if err != nil {
-				return err
-			}
-			page, tag, err := s.Update(pageNumber)
-			if err != nil {
-				return err
-			}
-			clear(page)
-			work.BytesZeroed(format.PageSize) // Rust replenish_reserve: update_page(fill(0))
-			if err := s.FinishEdit(page, tag); err != nil {
-				return err
-			}
-			s.draft.meta.AllocatorReserve[i] = pageNumber
+			break
+		}
+		if slot != 0 {
 			continue
 		}
-		pageNumber, err := s.popPrivate()
+		page, err := s.popPrivate()
 		if err != nil {
 			return err
 		}
-		s.draft.meta.AllocatorReserve[i] = pageNumber
+		s.draft.meta.AllocatorReserve[i] = page
 	}
 	return nil
 }
 
-// finishBitmapShape grows the free bitmap hierarchy until the allocator
-// reserve is full (Rust DraftStore::finish_bitmap_shape: replenish, ensure
-// the bitmap level, repeat while reserve slots emptied).
+// Empty slots are legal. Never extend the file just to fill them.
 func (s *DraftStore) finishBitmapShape(checkpoint func() error) error {
-	for {
-		if checkpoint != nil {
-			if err := checkpoint(); err != nil {
-				return err
-			}
-		}
-		if err := s.replenishReserve(); err != nil {
+	if checkpoint != nil {
+		if err := checkpoint(); err != nil {
 			return err
-		}
-		root := s.draft.meta.FreeBitmapRoot
-		if err := bitmap.EnsureLevel(s, &root, s.draft.meta.PageCount); err != nil {
-			return err
-		}
-		s.draft.meta.FreeBitmapRoot = root
-		full := true
-		for _, page := range s.draft.meta.AllocatorReserve {
-			if page == 0 {
-				full = false
-				break
-			}
-		}
-		if full {
-			return nil
 		}
 	}
+	meta := &s.draft.meta
+	root := meta.FreeBitmapRoot
+	if err := bitmap.EnsureLevel(s, &root, meta.PageCount); err != nil {
+		return err
+	}
+	meta.FreeBitmapRoot = root
+	return s.reserveHoles()
+}
+
+func (s *DraftStore) reserveHoles() error {
+	meta := &s.draft.meta
+	root := meta.FreeBitmapRoot
+	next := s.draft.freeCursor.Next
+	if meta.PageCount != s.committedPageCount {
+		if err := bitmap.EnsureLevel(s, &root, meta.PageCount); err != nil {
+			return err
+		}
+		meta.FreeBitmapRoot = root
+	}
+	for i, slot := range meta.AllocatorReserve {
+		if slot != 0 {
+			continue
+		}
+		page, ok, err := bitmap.TakeReserve(s, root, meta.PageCount, next)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		meta.AllocatorReserve[i] = page
+		next = page + 1
+	}
+	return nil
 }
 
 // SelectReclamation selects the bounded oldest-safe retirement work (Rust
@@ -237,8 +240,13 @@ func (s *DraftStore) ApplyReclamation(selection *retire.Reclamation, checkpoint 
 		if err != nil {
 			return err
 		}
-		if err := s.reclaimExtent(extent, checkpoint); err != nil {
+		if err := s.reclaimExtent(extent, selection.Pages <= 32, checkpoint); err != nil {
 			return err
+		}
+		if s.draft.privateHead == 0 && s.draft.meta.AllocatorReserve == [4]uint32{} {
+			if err := s.reserveHoles(); err != nil {
+				return err
+			}
 		}
 	}
 	if transactions != selection.Transactions || pages != selection.Pages {
@@ -251,7 +259,7 @@ func (s *DraftStore) ApplyReclamation(selection *retire.Reclamation, checkpoint 
 // reclaimExtent frees every page of one retirement extent and removes the
 // extent from the retirement tree, retiring any COW victims the removal
 // produced (Rust DraftStore::reclaim_extent).
-func (s *DraftStore) reclaimExtent(extent retire.Extent, checkpoint func() error) error {
+func (s *DraftStore) reclaimExtent(extent retire.Extent, stage bool, checkpoint func() error) error {
 	first, end := extent.Pages()
 	for page := first; page < end; page++ {
 		if checkpoint != nil {
@@ -265,8 +273,27 @@ func (s *DraftStore) reclaimExtent(extent retire.Extent, checkpoint func() error
 		if page > uint64(^uint32(0)) {
 			return corrupt("reclaimed page exceeds page-number space")
 		}
-		if err := s.freeOne(uint32(page)); err != nil {
-			return err
+		bit := uint32(page)
+		if s.AllocationForbidden(bit) {
+			return corrupt("retired page is still protected")
+		}
+		for _, v := range s.draft.base.AllocatorReserve {
+			if v == bit {
+				return corrupt("retired page is still reserved")
+			}
+		}
+		staged := false
+		if stage && s.draft.meta.PageCount == s.committedPageCount {
+			var err error
+			staged, err = s.draft.freeCursor.Stage(s, s.draft.meta.FreeBitmapRoot, s.draft.meta.PageCount, bit)
+			if err != nil {
+				return err
+			}
+		}
+		if !staged {
+			if err := s.freeOne(bit); err != nil {
+				return err
+			}
 		}
 		work.PageReclaimed(1)
 	}

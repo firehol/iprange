@@ -6,12 +6,17 @@ use crate::fixed_tree::{RetiringStore, Store};
 
 use super::{find_record, intern, read_words, Interned, State, Words, HASH_WORDS};
 
+#[derive(Clone, Copy)]
+pub(crate) enum Operand {
+    Stored(u32, u32),
+    Feed(u32),
+}
+
 struct Combined {
     id_root: u32,
     left_id: u32,
     left_words: u32,
-    right_id: u32,
-    right_words: u32,
+    right: Operand,
     operation: MembershipOperation,
     word_count: u32,
 }
@@ -37,14 +42,19 @@ impl<S: Store> Words<S> for Combined {
             let at = start
                 .checked_add(done as u32)
                 .ok_or(Error::ArithmeticOverflow("membership word offset"))?;
-            read_operand(
-                store,
-                self.id_root,
-                self.right_id,
-                self.right_words,
-                at,
-                &mut right[..count],
-            )?;
+            match self.right {
+                Operand::Stored(id, words) => {
+                    read_operand(store, self.id_root, id, words, at, &mut right[..count])?
+                }
+                Operand::Feed(bit) => {
+                    right[..count].fill(0);
+                    if let Some(i) = (bit / 64).checked_sub(at) {
+                        if let Some(word) = right[..count].get_mut(i as usize) {
+                            *word = 1u64 << (bit % 64);
+                        }
+                    }
+                }
+            }
             apply_words(
                 &mut output[done..done + count],
                 &right[..count],
@@ -64,19 +74,40 @@ pub(crate) fn combine<S: RetiringStore>(
     right_words: u32,
     operation: MembershipOperation,
 ) -> Result<Interned> {
+    combine_operand(
+        store,
+        state,
+        left_id,
+        Operand::Stored(right_id, right_words),
+        operation,
+    )
+}
+
+pub(crate) fn combine_operand<S: RetiringStore>(
+    store: &mut S,
+    state: &mut State,
+    left_id: u32,
+    right: Operand,
+    operation: MembershipOperation,
+) -> Result<Interned> {
     crate::work::membership_combination(1);
     let left_words = stored_word_count(store, state.id_root, left_id)?;
-    require_words(store, state.id_root, right_id, right_words)?;
-    if let Some(result) = identity(left_id, left_words, right_id, right_words, operation) {
-        return Ok(result);
-    }
+    let right_words = match right {
+        Operand::Stored(id, words) => {
+            require_words(store, state.id_root, id, words)?;
+            if let Some(result) = identity(left_id, left_words, id, words, operation) {
+                return Ok(result);
+            }
+            words
+        }
+        Operand::Feed(bit) => bit / 64 + 1,
+    };
     let raw_count = raw_word_count(left_words, right_words, operation);
     let mut source = Combined {
         id_root: state.id_root,
         left_id,
         left_words,
-        right_id,
-        right_words,
+        right,
         operation,
         word_count: raw_count,
     };

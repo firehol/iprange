@@ -74,8 +74,8 @@ fn inherited_live_handles_are_rejected_child() {
         ValueTag::new(b"membership").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
@@ -93,6 +93,7 @@ fn inherited_live_handles_are_rejected_child() {
             .unwrap();
         transaction.commit().unwrap();
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     {

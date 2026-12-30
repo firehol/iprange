@@ -61,12 +61,9 @@ func liveJoinMembershipPair(t *testing.T) string {
 	if _, err := CreateLive(path, AddressFamilyIPv4, ValueKindMembership, StructureKindNone, mustTag(t, "providers"), 2, nil, true); err != nil {
 		t.Fatal(err)
 	}
-	w, err := OpenLiveWriter(path, DefaultBudget(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
 	addFeed := func(name string, from, to uint32) {
 		t.Helper()
+		w := openTestGeneration(t, path)
 		create, err := w.BeginCreateFeed(feedName(t, name), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -88,9 +85,6 @@ func liveJoinMembershipPair(t *testing.T) string {
 	}
 	addFeed("x", 5, 14)
 	addFeed("y", 20, 24)
-	if _, err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
 	return path
 }
 

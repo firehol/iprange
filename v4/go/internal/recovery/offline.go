@@ -10,6 +10,7 @@ package recovery
 
 import (
 	"errors"
+	"github.com/firehol/iprange/v4/go/internal/mapping"
 
 	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/validation"
@@ -50,7 +51,10 @@ func ValidateOfflineCandidate(path string, candidate *RecoveryCandidate, budget 
 	if err := source.requireAvailable(meta.DatabaseID); err != nil {
 		return nil, validation.Failure(closeOffline(source, err), &progress)
 	}
-	swept, err := validation.SweepSelected(source.file, meta, budget, check, sink)
+	swept, err := validation.SweepSelected(source.file, candidate.MetaPage, meta, budget, check, sink)
+	if err == nil && swept.FindingCount == 0 {
+		err = mapping.VerifyFileClose(source.file, candidate.MetaPage, check)
+	}
 	verification := verifyOfflineCandidate(source, candidate, check)
 	if err != nil {
 		return nil, validation.Failure(closeOffline(source, err), &swept)

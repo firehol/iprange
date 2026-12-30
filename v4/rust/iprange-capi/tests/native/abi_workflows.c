@@ -157,6 +157,11 @@ static int exercise_first_seen(const char *path)
               writer, coverage_callback, &input, &error) == IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(finish(writer, IPRANGE_V4_ABI1_WORKFLOW_FIRST_SEEN_REFRESH) == 0);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
 
     CHECK(iprange_v4_abi1_writer_begin_first_seen_refresh(
               writer, 200, no_cancellation(), &error) == IPRANGE_V4_ABI1_STATUS_OK);
@@ -174,6 +179,11 @@ static int exercise_first_seen(const char *path)
     CHECK(destroy_report(report) == 0);
     report = NULL;
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
 
     CHECK(iprange_v4_abi1_writer_begin_first_seen_refresh(
               writer, 300, no_cancellation(), &error) == IPRANGE_V4_ABI1_STATUS_OK);
@@ -231,6 +241,11 @@ static int exercise_last_seen(const char *path)
               writer, coverage_callback, &input, &error) == IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(finish(writer, IPRANGE_V4_ABI1_WORKFLOW_LAST_SEEN_REFRESH) == 0);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(iprange_v4_abi1_writer_begin_last_seen_refresh(
               writer, 200, 100, no_cancellation(), &error) == IPRANGE_V4_ABI1_STATUS_OK);
     input = (coverage_source){current, 1, 0};
@@ -292,6 +307,11 @@ static int exercise_membership_workflows(const char *source_path,
           IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(finish(writer, IPRANGE_V4_ABI1_WORKFLOW_CREATE_FEED) == 0);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(source_path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
 
     CHECK(iprange_v4_abi1_writer_begin_replace_feed(
               writer,
@@ -305,6 +325,11 @@ static int exercise_membership_workflows(const char *source_path,
           IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(finish(writer, IPRANGE_V4_ABI1_WORKFLOW_REPLACE_FEED) == 0);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(source_path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
 
     CHECK(iprange_v4_abi1_writer_rename_feed(
               writer,
@@ -315,6 +340,11 @@ static int exercise_membership_workflows(const char *source_path,
               no_cancellation(),
               &error) == IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(source_path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
 
     CHECK(iprange_v4_abi1_writer_begin_create_feed(
               writer,
@@ -328,6 +358,11 @@ static int exercise_membership_workflows(const char *source_path,
           IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(finish(writer, IPRANGE_V4_ABI1_WORKFLOW_CREATE_FEED) == 0);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(source_path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(iprange_v4_abi1_writer_delete_feed(
               writer,
               (const uint8_t *)"temporary",
@@ -489,6 +524,11 @@ static int exercise_direct_advanced(const char *path)
               writer, &present, &required, &error) == IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(present == 0 && required == 0);
     CHECK(commit(writer) == 0);
+    CHECK(close_writer(writer) == 0);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(
+              path_from(path), &budget, no_cancellation(), &writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(iprange_v4_abi1_writer_reclaim(
               writer,
               UINT64_MAX,

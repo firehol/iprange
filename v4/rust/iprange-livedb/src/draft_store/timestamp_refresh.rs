@@ -8,7 +8,7 @@ use crate::cardinality::Cardinality129;
 use crate::contract::AddressFamily;
 use crate::error::{Error, Result};
 use crate::key::{IpKey, Ipv4Key, Ipv6Key};
-use crate::workflow::{Comparison, FirstSeenRemoval, FirstSeenRemovalSink};
+use crate::workflow::{AddressRange, Comparison, FirstSeenRemoval, FirstSeenRemovalSink};
 
 use super::range_merge::{self, MapComparison, Policy};
 use super::DraftStore;
@@ -198,6 +198,9 @@ where
         new: Option<u32>,
     ) -> Result<()> {
         let addresses = self.counters.observe(from, to, old, incoming, new)?;
+        if old.is_none() && incoming.is_some() {
+            self.removals.addition(AddressRange { from, to })?;
+        }
         if let (Some(first_seen), None) = (old, incoming) {
             self.removals.push(FirstSeenRemoval {
                 from,
@@ -216,6 +219,9 @@ where
 }
 
 trait RemovalObserver<K> {
+    fn addition(&mut self, _range: AddressRange<K>) -> Result<()> {
+        Ok(())
+    }
     fn push(&mut self, removal: FirstSeenRemoval<K>) -> Result<()>;
     fn finish(self) -> Result<()>;
 }
@@ -277,6 +283,10 @@ where
     K: Copy,
     S: FirstSeenRemovalSink<K>,
 {
+    fn addition(&mut self, range: AddressRange<K>) -> Result<()> {
+        self.sink.addition(range)
+    }
+
     fn push(&mut self, removal: FirstSeenRemoval<K>) -> Result<()> {
         self.records[self.len].write(removal);
         self.len += 1;

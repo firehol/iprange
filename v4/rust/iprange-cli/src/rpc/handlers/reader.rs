@@ -104,25 +104,19 @@ pub fn open(state: &mut SessionState, params: Value) -> Result<Value, HandlerErr
     })();
     let (handle, info) = match result {
         Ok(parts) => parts,
-        Err(error) => {
-            return Err(close_on_error(
-                std::slice::from_mut(&mut reader),
-                error,
-            ))
-        }
+        Err(error) => return Err(close_on_error(std::slice::from_mut(&mut reader), error)),
     };
     state.resources.readers.insert(handle.clone(), reader);
     // Main and sidecar identities captured at open: a destination that
     // is the same file as either (through a rename or hard link) is
     // refused by the output-over-source guard for the lifetime of the
     // handle (tester role wave-19.6).
-    let main_identity = output::file_identity(Path::new(&path)).unwrap_or_else(
-        || output::FileIdentity {
+    let main_identity =
+        output::file_identity(Path::new(&path)).unwrap_or_else(|| output::FileIdentity {
             path: std::path::PathBuf::from(&path),
             dev: 0,
             ino: 0,
-        },
-    );
+        });
     let sidecar_identity = output::sidecar_identity(Path::new(&path));
     let source_identities = output::SourceIdentities {
         main: main_identity,
@@ -432,10 +426,7 @@ pub fn database_info(state: &mut SessionState, params: Value) -> Result<Value, H
     })();
     match result {
         Ok(report) => finish_ephemeral_reader(&mut reader, report),
-        Err(error) => Err(close_on_error(
-            std::slice::from_mut(&mut reader),
-            error,
-        )),
+        Err(error) => Err(close_on_error(std::slice::from_mut(&mut reader), error)),
     }
 }
 
@@ -453,29 +444,22 @@ pub fn database_metadata(state: &mut SessionState, params: Value) -> Result<Valu
     // DatabaseMetadataGet parity, wave 19 round 19.8).
     if object["delivery"]["mode"].as_str() == Some("file") {
         if let Some(destination) = object["delivery"]["path"].as_str() {
-            let main = output::file_identity(Path::new(&path)).unwrap_or_else(|| {
-                output::FileIdentity {
+            let main =
+                output::file_identity(Path::new(&path)).unwrap_or_else(|| output::FileIdentity {
                     path: std::path::PathBuf::from(&path),
                     dev: 0,
                     ino: 0,
-                }
-            });
+                });
             let sidecar = output::sidecar_identity(Path::new(&path));
-            output::refuse_output_over_source(
-                Path::new(destination),
-                &main,
-                sidecar.as_ref(),
-            )?;
+            output::refuse_output_over_source(Path::new(destination), &main, sidecar.as_ref())?;
         }
     }
     let mut reader = open_reader(&path, &mode, &state.token())?;
     let source_identities = output::SourceIdentities {
-        main: output::file_identity(Path::new(&path)).unwrap_or_else(|| {
-            output::FileIdentity {
-                path: std::path::PathBuf::from(&path),
-                dev: 0,
-                ino: 0,
-            }
+        main: output::file_identity(Path::new(&path)).unwrap_or_else(|| output::FileIdentity {
+            path: std::path::PathBuf::from(&path),
+            dev: 0,
+            ino: 0,
         }),
         sidecar: output::sidecar_identity(Path::new(&path)),
     };
@@ -495,10 +479,7 @@ pub fn database_metadata(state: &mut SessionState, params: Value) -> Result<Valu
     })();
     match result {
         Ok(report) => finish_ephemeral_reader(&mut reader, report),
-        Err(error) => Err(close_on_error(
-            std::slice::from_mut(&mut reader),
-            error,
-        )),
+        Err(error) => Err(close_on_error(std::slice::from_mut(&mut reader), error)),
     }
 }
 
@@ -836,7 +817,9 @@ fn metadata_result(
                         max_open_files,
                         source_identities
                             .map(|identity| {
-                                crate::io::export_writer::source_is_creator_only(&identity.main.path)
+                                crate::io::export_writer::source_is_creator_only(
+                                    &identity.main.path,
+                                )
                             })
                             .unwrap_or(true),
                     )?;
@@ -901,10 +884,7 @@ pub(crate) fn threat_feed_names(
     let word_count = sdk(membership.word_count())?;
     let needed = u64::from(*last_feed) / 64 + 1;
     words.clear();
-    words.resize(
-        (needed as usize).min(word_count as usize),
-        0,
-    );
+    words.resize((needed as usize).min(word_count as usize), 0);
     let read = sdk(membership.read_words(0, words))?;
     let mut feeds = Vec::new();
     for (word_index, &word) in words[..read].iter().enumerate() {
@@ -1002,7 +982,9 @@ pub(crate) fn preflight_response(state: &SessionState, worst: Value) -> Result<(
     }
     const PREFLIGHT_MARGIN: usize = 2048;
     match super::super::schema::encode_response_object(&envelope) {
-        Ok(text) if text.len() <= super::super::framing::RESPONSE_OBJECT_LIMIT - PREFLIGHT_MARGIN => {
+        Ok(text)
+            if text.len() <= super::super::framing::RESPONSE_OBJECT_LIMIT - PREFLIGHT_MARGIN =>
+        {
             Ok(())
         }
         _ => Err(output_refusal()),
@@ -1374,8 +1356,8 @@ pub(crate) mod test_support {
             ValueTag::new(b"reader-test").unwrap(),
             2,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 2 * 1024 * 1024,
@@ -1534,10 +1516,7 @@ mod tests {
             serde_json::json!({"reader": handle, "delivery": {"mode": "inline"}}),
         )
         .unwrap_err();
-        assert_eq!(
-            (error.code, error.outcome),
-            ("output_limit", "not_started")
-        );
+        assert_eq!((error.code, error.outcome), ("output_limit", "not_started"));
         oversized.remove();
 
         // A small blob still delivers inline with the exact padded
@@ -1586,11 +1565,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(
-            (
-                error.code,
-                error.outcome,
-                error.message.as_str(),
-            ),
+            (error.code, error.outcome, error.message.as_str(),),
             (
                 "invalid_argument",
                 "not_started",
@@ -1656,11 +1631,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(
-            (
-                error.code,
-                error.outcome,
-                error.message.as_str(),
-            ),
+            (error.code, error.outcome, error.message.as_str(),),
             (
                 "invalid_argument",
                 "not_started",
@@ -1685,8 +1656,7 @@ mod tests {
         let fixture = live_with_metadata("metadata-sidecar-same-file", b"meta");
         let sidecar = fixture.sidecar();
         assert!(sidecar.exists(), "live fixture must carry its sidecar");
-        let sidecar_identity =
-            super::output::file_identity(&sidecar).expect("sidecar identity");
+        let sidecar_identity = super::output::file_identity(&sidecar).expect("sidecar identity");
         let mut state = SessionState::default();
         let opened = open(&mut state, test_support::live_source(&fixture.path)).unwrap();
         let handle = opened["reader"].as_str().unwrap().to_owned();
@@ -2002,10 +1972,8 @@ mod open_failure_tests {
         // first would relabel the same request as read_only_failure at
         // the SDK open (export.rs refuse-before-open parity; Go
         // DatabaseMetadataGet parity).
-        let dir = std::env::temp_dir().join(format!(
-            "iprange-meta-reserved-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("iprange-meta-reserved-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let source = dir.join("x.readers");
         fs::write(&source, b"coordination").unwrap();

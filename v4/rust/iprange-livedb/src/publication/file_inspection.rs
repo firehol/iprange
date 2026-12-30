@@ -275,6 +275,7 @@ fn read_bootstrap(file: &File, mapping: &Mapping) -> Result<(MetaV4, u64), Probl
     let page1 = mapping.page(1, 2).map_err(|error| Problem::sdk(&error))?;
     let opened = bootstrap::open_meta_pages(page0, page1, byte_length, OpenMode::ImmutableReader)
         .map_err(|_| conflict("publication destination is not a complete v4 file"))?;
+    crate::close_proof::verify(mapping, &opened).map_err(|e| Problem::sdk(&e))?;
     Ok((opened.meta, byte_length))
 }
 

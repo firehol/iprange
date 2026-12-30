@@ -150,7 +150,7 @@ func (w *LiveWriter) finishReclaim(prepared *writer.PreparedReclamation, cause e
 		return LiveReclaimResult{Outcome: ReclaimOutcomeNoChange}, nil
 	}
 	commit := w.finishCommitLocked(prepared.Attempt, check)
-	w.applyCommitUnlock(&commit, w.sidecar.unlockGate())
+	w.finishPublication(&commit)
 	return LiveReclaimResult{
 		Outcome:          ReclaimOutcomeCommitted,
 		TransactionCount: prepared.TransactionCount,

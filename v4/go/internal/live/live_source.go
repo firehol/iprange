@@ -72,6 +72,7 @@ func (e *OpenFailure) Unwrap() error { return e.Cause }
 // goroutine; methods must not run concurrently with each other or with
 // the terminal release, exactly like the reader and the mapping owner.
 type LiveSource struct {
+	Counts   format.OwnerCounts
 	mapping  *mapping.Mapping
 	core     *reader.ImmutableReader
 	path     string
@@ -264,11 +265,24 @@ func openLiveSourceCurrent(path string, check func() error, proof livePathProof)
 	if err := m.Remap(core.Meta().PageCount * format.PageSize); err != nil {
 		return unlockGate(err)
 	}
+	if err := sidecar.verifySelected(identity, m, core.SelectedSlot(), check); err != nil {
+		return unlockGate(err)
+	}
+	var counts format.OwnerCounts
+	if err := m.Probe(mapping.RoleSource, func() error {
+		p, err := m.Page(uint32(core.SelectedSlot()))
+		if err != nil {
+			return err
+		}
+		return counts.Read(p)
+	}); err != nil {
+		return unlockGate(err)
+	}
 	slot, err := sidecar.claimReaderCancellable(core.Meta().TxnID, check)
 	if err != nil {
 		return unlockGate(liveCoordination(err))
 	}
-	source := &LiveSource{
+	source := &LiveSource{Counts: counts,
 		mapping:      m,
 		core:         core,
 		path:         path,

@@ -222,15 +222,15 @@ func TestRandomizedGlobalAlgebraMatchesAScalarAddressModel(t *testing.T) {
 		if _, err := CreateLive(sourcePaths[source], AddressFamilyIPv4, ValueKindMembership, StructureKindNone, tag, 4, nil, true); err != nil {
 			t.Fatal(err)
 		}
-		writer, err := OpenLiveWriter(sourcePaths[source], algebraPropertyTransactionBudget(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
 		for feed := 0; feed < algebraPropertyFeeds; feed++ {
+			writer, err := OpenLiveWriter(sourcePaths[source], algebraPropertyTransactionBudget(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			algebraPropertyAddFeed(t, writer, fmt.Sprintf("f%d", feed), sourceModel[source][feed][:])
-		}
-		if _, err := writer.Close(); err != nil {
-			t.Fatal(err)
+			if _, err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 

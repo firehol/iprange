@@ -167,6 +167,9 @@ handle. No declaration exposes a Rust struct or trait object.
 - Reader children retain their parent. Reader Close returns `HandleBusy` while a
   cursor, membership view, membership scope, or algebra-retained scope exists and
   admits no new child after Close begins.
+- A successful publication releases the writer lease. Open a new writer
+  for the next publication. Close and destroy the previous C wrapper as
+  usual, including destruction of invalidated child handles before Close.
 - Transaction-bound feed/membership references become invalid after commit,
   abort, failed whole-draft cleanup, or writer reopen even when the same logical
   feed exists later. Invalidated wrappers still count as writer children until

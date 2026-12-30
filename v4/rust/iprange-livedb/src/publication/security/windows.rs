@@ -69,10 +69,7 @@ pub(crate) fn create_private(
 
 /// Create one exclusive file with the process default descriptor.
 /// Used when the live create flag is unset. No protected DACL is installed.
-pub(crate) fn create_unprotected(
-    path: &Path,
-    write_through: bool,
-) -> Result<File, NamespaceError> {
+pub(crate) fn create_unprotected(path: &Path, write_through: bool) -> Result<File, NamespaceError> {
     create_new(path, None, write_through)
 }
 

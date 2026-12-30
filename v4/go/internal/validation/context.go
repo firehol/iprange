@@ -75,16 +75,18 @@ func (c *Claims) retainedBytes() uint64 { return uint64(len(c.bytes)) }
 // generation, check the cancellation checkpoint (nil never cancels),
 // and sink the finding consumer.
 type context struct {
-	mapping     *mapping.Mapping
-	meta        format.Meta
-	claims      *Claims
-	memberships *Table
-	structures  *Table
-	heapLimit   uint64
-	heapUsed    uint64
-	progress    ValidationProgress
-	check       func() error
-	sink        ValidationSink
+	counts        format.OwnerCounts
+	matchedCounts int
+	mapping       *mapping.Mapping
+	meta          format.Meta
+	claims        *Claims
+	memberships   *Table
+	structures    *Table
+	heapLimit     uint64
+	heapUsed      uint64
+	progress      ValidationProgress
+	check         func() error
+	sink          ValidationSink
 }
 
 // newContext builds the validation context, charging the claim bitmap

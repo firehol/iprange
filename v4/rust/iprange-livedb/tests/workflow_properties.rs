@@ -68,7 +68,6 @@ fn randomized_direct_replacement_matches_scalar_state_and_report() {
     )
     .unwrap();
     let cancellation = CancellationToken::new();
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut random = Random(0x8bcf_28d1_930e_44a7);
     let mut before = [None; DOMAIN];
 
@@ -87,6 +86,8 @@ fn randomized_direct_replacement_matches_scalar_state_and_report() {
             after[from as usize..=to as usize].fill(Some(value));
         }
 
+        let mut writer =
+            LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
         let mut workflow = writer.begin_direct_replacement(&cancellation).unwrap();
         for batch in records.chunks(3) {
             workflow.add_ranges_v4_slice(batch).unwrap();
@@ -103,8 +104,8 @@ fn randomized_direct_replacement_matches_scalar_state_and_report() {
         finish(finished);
         assert_database(&files.main, &after);
         before = after;
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 }
 
 #[test]
@@ -122,7 +123,6 @@ fn randomized_first_seen_refresh_matches_full_delta_semantics() {
     )
     .unwrap();
     let cancellation = CancellationToken::new();
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut random = Random(0x57de_8a11_c442_793b);
     let mut before = [None; DOMAIN];
 
@@ -145,6 +145,8 @@ fn randomized_first_seen_refresh_matches_full_delta_semantics() {
             }
         }
 
+        let mut writer =
+            LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
         let mut workflow = writer
             .begin_first_seen_refresh(round, &cancellation)
             .unwrap();
@@ -163,8 +165,8 @@ fn randomized_first_seen_refresh_matches_full_delta_semantics() {
         finish(finished);
         assert_database(&files.main, &after);
         before = after;
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 }
 
 #[test]
@@ -182,7 +184,6 @@ fn randomized_last_seen_refresh_matches_cutoff_and_monotonic_time() {
     )
     .unwrap();
     let cancellation = CancellationToken::new();
-    let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
     let mut random = Random(0xd39a_c624_7b10_5e81);
     let mut before = [None; DOMAIN];
 
@@ -209,6 +210,7 @@ fn randomized_last_seen_refresh_matches_cutoff_and_monotonic_time() {
             };
         }
 
+        let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
         let mut workflow = writer
             .begin_last_seen_refresh(refresh, cutoff, &cancellation)
             .unwrap();
@@ -227,8 +229,8 @@ fn randomized_last_seen_refresh_matches_cutoff_and_monotonic_time() {
         finish(finished);
         assert_database(&files.main, &after);
         before = after;
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 }
 
 fn finish(finished: FinishedWorkflow<'_>) {

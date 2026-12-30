@@ -155,3 +155,9 @@ mod freebsd_tests {
         fs::remove_dir(&directory).unwrap();
     }
 }
+
+#[cfg(target_os = "linux")]
+pub(crate) mod registry;
+
+#[cfg(target_os = "linux")]
+pub(crate) mod upgrade;

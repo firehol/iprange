@@ -758,8 +758,7 @@ impl<K: InputKey> TextInputSource<K> {
                 // same payload stays loadable exactly as both legacy
                 // readers load it).
                 if let Some((_, previous_to)) = *previous {
-                    if record.from <= previous_to
-                        || previous_to.checked_add(1) == Some(record.from)
+                    if record.from <= previous_to || previous_to.checked_add(1) == Some(record.from)
                     {
                         // C refuses a header that claims optimized over
                         // a payload that is not (src/ipset_binary.c:143-146,
@@ -1612,8 +1611,7 @@ const DIAG_QUEUE_CAP: usize = 256;
 static DIAG_QUEUE: std::sync::Mutex<std::collections::VecDeque<String>> =
     std::sync::Mutex::new(std::collections::VecDeque::new());
 
-static DIAG_STARTED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static DIAG_STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn diag_loop() {
     loop {
@@ -1646,7 +1644,9 @@ fn resolve_one(name: &str, silent: bool, output: &mut Vec<IpAddr>) -> Result<(),
                     continue;
                 }
                 if !silent {
-                    stderr_diag(format!("iprange: DNS: '{name}' failed permanently: {error}"));
+                    stderr_diag(format!(
+                        "iprange: DNS: '{name}' failed permanently: {error}"
+                    ));
                 }
                 return Err(format!("DNS resolution failed for '{name}': {message}"));
             }
@@ -1905,8 +1905,10 @@ mod tests {
             parse_text_line(&name256, v6opts).unwrap(),
             ParsedLine::Hostname(t) if t.len() == 256
         ));
-        assert!(parse_text_line(&name256, opts).is_err(),
-                "256-byte names exceed C MAX_INPUT_ELEMENT: v4 mode refuses");
+        assert!(
+            parse_text_line(&name256, opts).is_err(),
+            "256-byte names exceed C MAX_INPUT_ELEMENT: v4 mode refuses"
+        );
         let mut name257 = vec![b'a'; 257];
         assert!(parse_text_line(&name257, v6opts).is_err());
         name257.truncate(0);
@@ -1972,15 +1974,21 @@ mod tests {
         while let Some(batch) = source.next_batch().unwrap() {
             assert!(!batch.is_empty(), "a non-empty queue must hand out a batch");
             assert!(batch.len() <= BATCH_CAPACITY);
-            handed.extend(batch.iter().map(|range| u32::try_from(range.from.0).unwrap()));
+            handed.extend(
+                batch
+                    .iter()
+                    .map(|range| u32::try_from(range.from.0).unwrap()),
+            );
         }
         // Nothing was lost and nothing reordered: the parked ranges
         // arrive in exactly the order they parked. (The pre-filled
         // head of the original group was cleared as loop scratch, so
         // the expectation is the parked tail, not the full group.)
-        let parked_expect: Vec<u32> =
-            ((BATCH_CAPACITY + 1) as u32..=total as u32).collect();
-        assert_eq!(handed, parked_expect, "the drain must hand out the parked FIFO in full");
+        let parked_expect: Vec<u32> = ((BATCH_CAPACITY + 1) as u32..=total as u32).collect();
+        assert_eq!(
+            handed, parked_expect,
+            "the drain must hand out the parked FIFO in full"
+        );
         std::fs::remove_file(path).unwrap();
     }
 
@@ -2246,10 +2254,8 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let directory = std::env::temp_dir().join(format!(
-            "iprange-input-bom-{}-{unique}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("iprange-input-bom-{}-{unique}", std::process::id()));
         std::fs::create_dir(&directory).unwrap();
         let first = directory.join("first.txt");
         let second = directory.join("second.txt");

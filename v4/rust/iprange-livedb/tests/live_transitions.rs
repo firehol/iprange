@@ -52,8 +52,8 @@ fn create(files: &TestPair, capacity: u32) {
         ValueTag::new(b"asn").unwrap(),
         capacity,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 }
 

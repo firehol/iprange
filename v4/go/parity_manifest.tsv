@@ -166,6 +166,8 @@ surface	same-name Rust method add_ranges_v6	ReplaceFeed.AddRangesV6	present	gene
 surface	same-name Rust method address_family	MembershipAlgebra.AddressFamily	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
 surface	same-name Rust method aggregate	MembershipScope.Aggregate	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
 surface	same-name Rust method all_feeds	MembershipQuery.AllFeeds	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
+surface	same-name Rust method apply_feed_v4	MembershipTransaction.ApplyFeedV4	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
+surface	same-name Rust method apply_feed_v6	MembershipTransaction.ApplyFeedV6	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
 surface	same-name Rust method apply_v4	MembershipTransaction.ApplyV4	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
 surface	same-name Rust method apply_v6	MembershipTransaction.ApplyV6	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart
 surface	same-name Rust method assign_v4	StructuredTransaction.AssignV4	present	generated surface row; go-surface extras are Go SDK conveniences without a Rust counterpart

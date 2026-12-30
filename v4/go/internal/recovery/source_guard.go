@@ -602,6 +602,9 @@ func selectCandidate(source *basicSource, candidate *RecoveryCandidate, check fu
 	if !ok {
 		return format.Meta{}, candidateChangedError()
 	}
+	if err := mapping.VerifyFileClose(source.file, candidate.MetaPage, check); err != nil {
+		return format.Meta{}, err
+	}
 	return meta, nil
 }
 
@@ -636,6 +639,9 @@ func bootstrapCurrent(file *os.File) (format.Meta, error) {
 	}
 	res, err := bootstrap.Open(p0, p1, physical, bootstrap.ModeImmutableReader)
 	if err != nil {
+		return format.Meta{}, err
+	}
+	if err := mapping.VerifyFileClose(file, res.SelectedMetaPage, nil); err != nil {
 		return format.Meta{}, err
 	}
 	return res.Meta, nil

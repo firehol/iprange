@@ -205,7 +205,14 @@ func inspectExact(attempt *outputAttempt, file *os.File, mapping *mapping.Mappin
 	if err != nil {
 		return 0, err
 	}
-	openedMeta, err := bootstrap.OpenMeta(page0, page1, byteLength, bootstrap.ModeImmutableReader)
+	selected, err := bootstrap.OpenValue(page0, page1, byteLength, bootstrap.ModeImmutableReader)
+	var openedMeta format.Meta
+	if err == nil {
+		openedMeta = selected.Meta
+		if format.HasProof(page0) || format.HasProof(page1) {
+			err = mapping.VerifyClose(selected.SelectedMetaPage, nil)
+		}
+	}
 	if err != nil {
 		return 0, outputBootstrapError()
 	}

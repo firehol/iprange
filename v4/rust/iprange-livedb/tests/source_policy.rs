@@ -59,10 +59,8 @@ fn source_policy_follows_the_sidecar_record() {
     // the unprotected create and false-red the != 0600 assertion.
     #[cfg(unix)]
     let mask = unsafe { source_policy_umask(0) };
-    let directory = std::env::temp_dir().join(format!(
-        "iprange-v4-source-policy-{}",
-        std::process::id()
-    ));
+    let directory =
+        std::env::temp_dir().join(format!("iprange-v4-source-policy-{}", std::process::id()));
     fs::create_dir_all(&directory).unwrap();
 
     let protected = directory.join("protected.iprdb");
@@ -91,7 +89,9 @@ fn source_policy_follows_the_sidecar_record() {
     // Restore the umask before the switch assertions below: an
     // assertion failure here must not leak the umask-0 window either.
     #[cfg(unix)]
-    unsafe { source_policy_umask(mask) };
+    unsafe {
+        source_policy_umask(mask)
+    };
 
     // No sidecar (every immutable source): the process switch decides.
     let absent = directory.join("absent.iprdb");
@@ -126,10 +126,8 @@ fn classifier_refuses_a_fifo_at_the_sidecar_name() {
     // open. The call runs under a bounded watchdog so a prompt-open
     // regression fails this test in seconds instead of hanging the
     // binary (libtest has no per-test timeout).
-    let directory = std::env::temp_dir().join(format!(
-        "iprange-v4-fifo-sidecar-{}",
-        std::process::id()
-    ));
+    let directory =
+        std::env::temp_dir().join(format!("iprange-v4-fifo-sidecar-{}", std::process::id()));
     let _ = fs::remove_dir_all(&directory);
     fs::create_dir_all(&directory).unwrap();
     let main = directory.join("fifo.iprdb");

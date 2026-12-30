@@ -152,3 +152,6 @@ impl RecoveryCandidateInspection {
         }
     }
 }
+
+#[cfg(target_os = "linux")]
+pub use crate::live_lifecycle::upgrade::OfflineRegistration;

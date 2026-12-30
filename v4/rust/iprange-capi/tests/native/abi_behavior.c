@@ -583,6 +583,28 @@ int main(int argc, char **argv)
     CHECK(destroy_report(report) == 0);
     report = NULL;
 
+    source.emitted = 0;
+    CHECK(iprange_v4_abi1_writer_direct_assign_ranges(
+              writer, good_source, &source, &error) == IPRANGE_V4_ABI1_STATUS_ERROR);
+    CHECK(source.emitted == 0);
+    CHECK(inspect_error(error, &caller_present, &caller_code) ==
+          IPRANGE_V4_ABI1_ERROR_CODE_WRONG_STATE);
+    CHECK(destroy_error(error) == 0);
+    error = NULL;
+    CHECK(iprange_v4_abi1_writer_close(writer, &report, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
+    CHECK(destroy_report(report) == 0);
+    report = NULL;
+    CHECK(iprange_v4_abi1_writer_destroy(writer, &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
+    writer = NULL;
+    CHECK(iprange_v4_abi1_open_live_writer(path_from(argv[1]),
+                                           &budget,
+                                           no_cancellation(),
+                                           &writer,
+                                           &error) ==
+          IPRANGE_V4_ABI1_STATUS_OK);
+    CHECK(error == NULL);
     CHECK(iprange_v4_abi1_writer_begin_direct_replacement(
               writer, no_cancellation(), &error) == IPRANGE_V4_ABI1_STATUS_OK);
     CHECK(iprange_v4_abi1_writer_close(writer, &report, &error) ==

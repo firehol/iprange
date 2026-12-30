@@ -174,13 +174,14 @@ pub fn export(state: &mut SessionState, params: Value) -> Result<Value, HandlerE
     // before the source opens or any output temporary exists, with
     // the canonical `invalid_argument`/`not_started` shape (the Go
     // engine mirrors this code/outcome/message).
-    let source_identity = super::output::file_identity(Path::new(&source_path)).unwrap_or_else(
-        || super::output::FileIdentity {
-            path: Path::new(&source_path).to_path_buf(),
-            dev: 0,
-            ino: 0,
-        },
-    );
+    let source_identity =
+        super::output::file_identity(Path::new(&source_path)).unwrap_or_else(|| {
+            super::output::FileIdentity {
+                path: Path::new(&source_path).to_path_buf(),
+                dev: 0,
+                ino: 0,
+            }
+        });
     super::output::refuse_output_over_source(
         destination,
         &source_identity,
@@ -330,7 +331,9 @@ fn export_with_reader(
     )?;
     let cancellation = state.token();
     let creator_only = crate::io::export_writer::source_is_creator_only(Path::new(
-        object["source"]["path"].as_str().expect("validator checked source.path"),
+        object["source"]["path"]
+            .as_str()
+            .expect("validator checked source.path"),
     ));
     let facts = match format {
         "legacy_binary" => write_legacy_binary(
@@ -422,12 +425,7 @@ fn write_streamed(
     view: &ExportView,
     format: &mut dyn FnMut(&mut ExportWriter, u128, u128) -> Result<(), HandlerError>,
 ) -> Result<ExportFacts, HandlerError> {
-    let mut writer = ExportWriter::create_following(
-        destination,
-        policy,
-        budget,
-        creator_only,
-    )?;
+    let mut writer = ExportWriter::create_following(destination, policy, budget, creator_only)?;
     let work = stream_coverage(reader, view, &mut |from, to| format(&mut writer, from, to));
     work.and_then(|()| writer.finish())
 }
@@ -445,12 +443,7 @@ fn write_rows(
     cancellation: &CancellationToken,
     jsonl: bool,
 ) -> Result<ExportFacts, HandlerError> {
-    let mut writer = ExportWriter::create_following(
-        destination,
-        policy,
-        budget,
-        creator_only,
-    )?;
+    let mut writer = ExportWriter::create_following(destination, policy, budget, creator_only)?;
     let result = (|| -> Result<(), HandlerError> {
         if !jsonl {
             writer.write_chunk(b"from,to,value\n", 0, Cardinality129::ZERO)?;
@@ -685,16 +678,10 @@ fn write_legacy_binary(
             ),
         ));
     }
-    let mut writer = ExportWriter::create_following(
-        destination,
-        policy,
-        budget,
-        creator_only,
-    )?;
+    let mut writer = ExportWriter::create_following(destination, policy, budget, creator_only)?;
     let result = (|| -> Result<(), HandlerError> {
         writer.write_chunk(header.as_bytes(), 0, Cardinality129::ZERO)?;
-        writer
-            .write_chunk(&LEGACY_ENDIANNESS_MARKER, 0, Cardinality129::ZERO)?;
+        writer.write_chunk(&LEGACY_ENDIANNESS_MARKER, 0, Cardinality129::ZERO)?;
         stream_coverage(reader, view, &mut |from, to| {
             check_cancelled(cancellation)?;
             let span = span_of(from, to);
@@ -809,8 +796,7 @@ fn stream_segments_v4(
             let snapshot = super::reader::build_feed_snapshot(reader)?;
             let mut words: Vec<u64> = Vec::new();
             while let Some(range) = sdk(cursor.next_range()).map_err(view_error)? {
-                let feeds =
-                    super::reader::threat_feed_names(&range.value, &snapshot, &mut words)?;
+                let feeds = super::reader::threat_feed_names(&range.value, &snapshot, &mut words)?;
                 let value =
                     ExportValue::Structured(super::convert::enrichment_view(&range.value, &feeds));
                 sink(u128::from(range.from.0), u128::from(range.to.0), value)?;
@@ -823,7 +809,11 @@ fn stream_segments_v4(
                 view_cursor(reader.feed_range_cursor_v4(name, RangeDirection::Forward))?;
             let value = ExportValue::Feeds(Arc::from(vec![name.clone()]));
             while let Some(range) = sdk(cursor.next_range()).map_err(view_error)? {
-                sink(u128::from(range.from.0), u128::from(range.to.0), value.clone())?;
+                sink(
+                    u128::from(range.from.0),
+                    u128::from(range.to.0),
+                    value.clone(),
+                )?;
             }
             Ok(())
         }
@@ -884,8 +874,7 @@ fn stream_segments_v6(
             let snapshot = super::reader::build_feed_snapshot(reader)?;
             let mut words: Vec<u64> = Vec::new();
             while let Some(range) = sdk(cursor.next_range()).map_err(view_error)? {
-                let feeds =
-                    super::reader::threat_feed_names(&range.value, &snapshot, &mut words)?;
+                let feeds = super::reader::threat_feed_names(&range.value, &snapshot, &mut words)?;
                 let value =
                     ExportValue::Structured(super::convert::enrichment_view(&range.value, &feeds));
                 sink(range.from.to_u128(), range.to.to_u128(), value)?;
@@ -1227,9 +1216,7 @@ fn validate_result_budget(value: &Value) -> Result<(), String> {
     // answers -32602; regression pinned by
     // invalid_result_budget_member_set_answers_error).
     const CANONICAL: [&str; 3] = ["max_rows", "max_output_bytes", "max_open_files"];
-    if budget.len() != CANONICAL.len()
-        || CANONICAL.iter().any(|name| !budget.contains_key(*name))
-    {
+    if budget.len() != CANONICAL.len() || CANONICAL.iter().any(|name| !budget.contains_key(*name)) {
         return Err(
             "result_budget requires exactly max_rows, max_output_bytes, and max_open_files".into(),
         );
@@ -1377,8 +1364,8 @@ fn source_identity(
     } else {
         RecoveryInspectionMode::Immutable
     };
-    let result =
-        inspect_recovery_candidates(source, mode, &inspection, &state.token()).map_err(read_error)?;
+    let result = inspect_recovery_candidates(source, mode, &inspection, &state.token())
+        .map_err(read_error)?;
     file_identity(&result.source_identity)
 }
 
@@ -1583,7 +1570,9 @@ mod tests {
         let worst = worst_json_path("π");
         assert_eq!(worst.len(), 12);
         assert_eq!(
-            serde_json::to_string(&serde_json::json!(worst)).unwrap().len(),
+            serde_json::to_string(&serde_json::json!(worst))
+                .unwrap()
+                .len(),
             14
         );
     }
@@ -1665,8 +1654,8 @@ mod live_source_tests {
             ValueTag::new(b"export-live").unwrap(),
             2,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 2 * 1024 * 1024,
@@ -1720,8 +1709,8 @@ mod live_source_tests {
             ValueTag::new(b"export-struct").unwrap(),
             2,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 2 * 1024 * 1024,
@@ -1731,9 +1720,15 @@ mod live_source_tests {
         };
         let mut writer = LiveWriter::open(&main, budget, &token).unwrap();
         let mut transaction = writer.begin_structured_transaction(&token).unwrap();
-        let feed_a = transaction.ensure_feed(FeedName::new("feed-a").unwrap()).unwrap();
-        let feed_b = transaction.ensure_feed(FeedName::new("feed-b").unwrap()).unwrap();
-        let feed_c = transaction.ensure_feed(FeedName::new("feed-c").unwrap()).unwrap();
+        let feed_a = transaction
+            .ensure_feed(FeedName::new("feed-a").unwrap())
+            .unwrap();
+        let feed_b = transaction
+            .ensure_feed(FeedName::new("feed-b").unwrap())
+            .unwrap();
+        let feed_c = transaction
+            .ensure_feed(FeedName::new("feed-c").unwrap())
+            .unwrap();
         let empty = transaction.empty_membership().unwrap();
         let membership_ab = transaction.add_feed(empty, feed_a).unwrap();
         let membership_ab = transaction.add_feed(membership_ab, feed_b).unwrap();
@@ -1800,8 +1795,8 @@ mod live_source_tests {
             ValueTag::new(b"export-live").unwrap(),
             2,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 2 * 1024 * 1024,
@@ -1812,11 +1807,7 @@ mod live_source_tests {
         let mut writer = LiveWriter::open(&main, budget, &token).unwrap();
         let mut transaction = writer.begin_direct_transaction(&token).unwrap();
         transaction
-            .assign_v6(
-                Ipv6Key::from_u128(0),
-                Ipv6Key::from_u128(u128::MAX),
-                7,
-            )
+            .assign_v6(Ipv6Key::from_u128(0), Ipv6Key::from_u128(u128::MAX), 7)
             .unwrap();
         transaction.commit().unwrap();
         writer.close().unwrap();
@@ -2010,13 +2001,11 @@ mod live_source_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let destination = std::env::temp_dir().join(format!(
-            "iprange-export-preflight-out-{unique}.csv"
-        ));
+        let destination =
+            std::env::temp_dir().join(format!("iprange-export-preflight-out-{unique}.csv"));
         let mut state = SessionState::default();
         assert_eq!(state.active_request_id, None);
-        state.active_request_id =
-            Some(crate::rpc::schema::RequestId::String("R".repeat(64_530)));
+        state.active_request_id = Some(crate::rpc::schema::RequestId::String("R".repeat(64_530)));
         let error = export(
             &mut state,
             json!({
@@ -2033,10 +2022,7 @@ mod live_source_tests {
             }),
         )
         .unwrap_err();
-        assert_eq!(
-            (error.code, error.outcome),
-            ("output_limit", "not_started")
-        );
+        assert_eq!((error.code, error.outcome), ("output_limit", "not_started"));
         assert!(
             !destination.exists(),
             "preflight refusal must not create the destination"
@@ -2056,10 +2042,8 @@ mod live_source_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let destination = std::env::temp_dir().join(format!(
-            "{}-export-many-π-{unique}.csv",
-            "π".repeat(12_000)
-        ));
+        let destination =
+            std::env::temp_dir().join(format!("{}-export-many-π-{unique}.csv", "π".repeat(12_000)));
         let mut state = SessionState::default();
         let error = export(
             &mut state,
@@ -2077,10 +2061,7 @@ mod live_source_tests {
             }),
         )
         .unwrap_err();
-        assert_eq!(
-            (error.code, error.outcome),
-            ("output_limit", "not_started")
-        );
+        assert_eq!((error.code, error.outcome), ("output_limit", "not_started"));
         assert!(
             !destination.exists(),
             "preflight refusal must not create the destination"
@@ -2118,11 +2099,7 @@ mod live_source_tests {
         )
         .unwrap_err();
         assert_eq!(
-            (
-                error.code,
-                error.outcome,
-                error.message.as_str(),
-            ),
+            (error.code, error.outcome, error.message.as_str(),),
             (
                 "invalid_argument",
                 "not_started",
@@ -2196,11 +2173,7 @@ mod live_source_tests {
         )
         .unwrap_err();
         assert_eq!(
-            (
-                error.code,
-                error.outcome,
-                error.message.as_str(),
-            ),
+            (error.code, error.outcome, error.message.as_str(),),
             (
                 "invalid_argument",
                 "not_started",
@@ -2222,9 +2195,8 @@ mod live_source_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let destination = std::env::temp_dir().join(format!(
-            "iprange-export-sidecar-out-{unique}.csv"
-        ));
+        let destination =
+            std::env::temp_dir().join(format!("iprange-export-sidecar-out-{unique}.csv"));
         let result = export(
             &mut state,
             json!({

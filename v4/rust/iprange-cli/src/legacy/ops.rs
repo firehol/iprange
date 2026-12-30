@@ -681,7 +681,10 @@ fn apply_reduce<F: FamilyImpl>(options: &Options, set: &mut IpSet<F>, enabled: &
     for i in 0..=max_prefix {
         if counters[i] > 0 {
             if options.debug {
-                crate::legacy::argv::eprint_line(&format!("\t- prefix /{i} counts {} entries", counters[i]));
+                crate::legacy::argv::eprint_line(&format!(
+                    "\t- prefix /{i} counts {} entries",
+                    counters[i]
+                ));
             }
             total += counters[i];
             initial += 1;
@@ -699,7 +702,9 @@ fn apply_reduce<F: FamilyImpl>(options: &Options, set: &mut IpSet<F>, enabled: &
         acceptable = options.reduce_entries;
     }
     if options.debug {
-        crate::legacy::argv::eprint_line(&format!("Acceptable is to reach {acceptable} entries by reducing prefixes"));
+        crate::legacy::argv::eprint_line(&format!(
+            "Acceptable is to reach {acceptable} entries by reducing prefixes"
+        ));
     }
 
     let mut eliminated = 0u64;
@@ -824,7 +829,9 @@ pub fn execute<F: FamilyImpl>(options: &Options, loaded: &mut parse::LoadedAll<F
         Mode::Reduce => {
             let mut merged = merge_group(options, a, Some(OsStr::new("combined ipset")));
             if F::FAMILY == Family::V6 {
-                crate::legacy::argv::eprint_line(&format!("iprange: --ipset-reduce is not supported in IPv6 mode"));
+                crate::legacy::argv::eprint_line(&format!(
+                    "iprange: --ipset-reduce is not supported in IPv6 mode"
+                ));
                 return 1;
             }
             let mut reduced = options.clone();
@@ -880,7 +887,9 @@ pub fn execute<F: FamilyImpl>(options: &Options, loaded: &mut parse::LoadedAll<F
 
         Mode::ExcludeNext => {
             if b.is_empty() {
-                crate::legacy::argv::eprint_line(&format!("iprange: no files given after the --exclude-next parameter."));
+                crate::legacy::argv::eprint_line(&format!(
+                    "iprange: no files given after the --exclude-next parameter."
+                ));
                 return 1;
             }
             let mut excluded = merge_group(options, a, None);
@@ -910,7 +919,9 @@ pub fn execute<F: FamilyImpl>(options: &Options, loaded: &mut parse::LoadedAll<F
 
         Mode::Diff => {
             if a.is_empty() || b.is_empty() {
-                crate::legacy::argv::eprint_line(&format!("iprange: two ipsets at least are needed to be diffed."));
+                crate::legacy::argv::eprint_line(&format!(
+                    "iprange: two ipsets at least are needed to be diffed."
+                ));
                 return 1;
             }
             let mut merged_a = merge_group(options, a, None);
@@ -953,7 +964,9 @@ pub fn execute<F: FamilyImpl>(options: &Options, loaded: &mut parse::LoadedAll<F
 
         Mode::Compare => {
             if a.len() < 2 {
-                crate::legacy::argv::eprint_line(&format!("iprange: two ipsets at least are needed to be compared."));
+                crate::legacy::argv::eprint_line(&format!(
+                    "iprange: two ipsets at least are needed to be compared."
+                ));
                 return 1;
             }
             let code = emit(|w| {
@@ -988,7 +1001,9 @@ pub fn execute<F: FamilyImpl>(options: &Options, loaded: &mut parse::LoadedAll<F
 
         Mode::CompareNext => {
             if b.is_empty() {
-                crate::legacy::argv::eprint_line(&format!("iprange: no files given after the --compare-next parameter."));
+                crate::legacy::argv::eprint_line(&format!(
+                    "iprange: no files given after the --compare-next parameter."
+                ));
                 return 1;
             }
             emit(|w| {
@@ -1025,7 +1040,9 @@ pub fn execute<F: FamilyImpl>(options: &Options, loaded: &mut parse::LoadedAll<F
 
         Mode::CompareFirst => {
             if a.len() < 2 {
-                crate::legacy::argv::eprint_line(&format!("iprange: two ipsets at least are needed to be compared."));
+                crate::legacy::argv::eprint_line(&format!(
+                    "iprange: two ipsets at least are needed to be compared."
+                ));
                 return 1;
             }
             emit(|w| {

@@ -339,3 +339,17 @@ an unwired source with `allow(dead_code)`.
   not proof of a defect or proof of correctness.
 - Do not declare Rust accepted or start the Go port before the user accepts the
   final Rust evidence.
+
+For Rust whole-table membership traversal, use the public membership cursor
+and a same-generation feed catalog. Test borrowed views across cursor movement,
+wrong kind, both address families and a live commit while pinned. Build
+the v4-fixture example before using --lib --tests for workspace checks.
+
+For first-seen changes, run the direct workflow tests for addition and
+removal observers, including callback errors and full-space IPv6. Check
+the ingester's bounded capture against replay from committed timestamps.
+
+For linked header changes, run mixed live tests with
+`IPRANGE_V4_MIXED_LIVE=1` and matching workers. Check populated and
+empty owner tables, count changes across language boundaries, recovery
+ordering with repaired CRC, validation, snapshots and final removal.

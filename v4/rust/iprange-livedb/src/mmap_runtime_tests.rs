@@ -50,10 +50,12 @@ fn persistent_storage_uses_mappings_only() {
     transaction.assign_v4(Ipv4Key(10), Ipv4Key(30), 11).unwrap();
     transaction.assign_v4(Ipv4Key(20), Ipv4Key(25), 12).unwrap();
     transaction.commit().unwrap();
+    let mut writer = LiveWriter::open(&live, transaction_budget(), &cancellation).unwrap();
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.clear_v4(Ipv4Key(10), Ipv4Key(12)).unwrap();
     transaction.assign_v4(Ipv4Key(40), Ipv4Key(49), 13).unwrap();
     transaction.commit().unwrap();
+    let mut writer = LiveWriter::open(&live, transaction_budget(), &cancellation).unwrap();
     let _ = writer.reclaim(16, 10_000, &cancellation).unwrap();
     writer.close().unwrap();
 

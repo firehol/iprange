@@ -156,7 +156,9 @@ impl WriterCore {
             return Err(Error::WrongState("a writer transaction is already pending"));
         }
         let nonce = random::nonzero_128()?;
-        self.draft = Some(Draft::new(self.base.meta, nonce)?);
+        let mut draft = Draft::new(self.base.meta, nonce)?;
+        draft.proof.counts = crate::owner_counts::Counts::read(self.selected_header()?)?;
+        self.draft = Some(draft);
         Ok(nonce)
     }
 

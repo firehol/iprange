@@ -14,8 +14,6 @@
 package writer
 
 import (
-	"bytes"
-
 	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/tree"
 )
@@ -447,7 +445,7 @@ func structureInspectHeader[C structurePayloadCodec](codec C, page []byte, selec
 	if !structureBornValid(page, selectedTxn) {
 		return structureTableHeader{}, structureHeaderProblemBorn
 	}
-	level := format.U16(page[format.HeaderLevel:])
+	level := format.PageLevel(page)
 	if level > structureMaxLevel || (expectedLevel != nil && *expectedLevel != level) {
 		return structureTableHeader{}, structureHeaderProblemLevel
 	}
@@ -475,10 +473,7 @@ func structureInspectHeader[C structurePayloadCodec](codec C, page []byte, selec
 }
 
 func structureCommonValid(page []byte) bool {
-	return len(page) == format.PageSize &&
-		bytes.Equal(page[format.HeaderMagic:format.HeaderMagic+4], format.PageMagic[:]) &&
-		page[format.HeaderFlags] == 0 &&
-		format.U16(page[format.HeaderSizePos:]) == format.PageHeaderSize
+	return format.PageCommonValid(page)
 }
 
 func structureBornValid(page []byte, selectedTxn uint64) bool {

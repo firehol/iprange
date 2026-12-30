@@ -877,7 +877,11 @@ mod tests {
         // name must be the identity: UTF-16LE units render as the
         // per-byte projection and the decoder re-reads each wire
         // character as one stored byte.
-        let units = "é".encode_utf16().map(u16::to_le_bytes).flatten().collect::<Vec<u8>>();
+        let units = "é"
+            .encode_utf16()
+            .map(u16::to_le_bytes)
+            .flatten()
+            .collect::<Vec<u8>>();
         let rendered = crate::rpc::handlers::lifecycle::basename(&units, 2);
         let bytes =
             decode_artifact_basename(&rendered, 2, "source_basename").expect("encoding 2 decode");

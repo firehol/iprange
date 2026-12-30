@@ -11,9 +11,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use iprange_livedb::{
-    create_live, initialize_live, reset_live_coordination, AddressFamily,
-    CancellationToken, LiveReader, LiveResetPolicy, LiveWriter,
-    TransactionBudget, ValueKind, ValueTag,
+    create_live, initialize_live, reset_live_coordination, AddressFamily, CancellationToken,
+    LiveReader, LiveResetPolicy, LiveWriter, TransactionBudget, ValueKind, ValueTag,
 };
 
 // The strongest reset policy the platform supports (rollback-safe
@@ -133,26 +132,18 @@ fn reset_of_unprotected_database_stays_openable() {
     // for Protected sources) must succeed.
     let files = TestPair::new("reset-unprotected");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
 
     let active = CancellationToken::new();
     let mut reader = LiveReader::open(&files.main, &active).unwrap();
     reader.close().unwrap();
-    reset_live_coordination(
-        &files.main,
-        3,
-        reset_policy(),
-        &CancellationToken::new(),
-    )
-        .unwrap();
+    reset_live_coordination(&files.main, 3, reset_policy(), &CancellationToken::new()).unwrap();
 
     // The very next open after the maintenance operation.
     let mut reader = LiveReader::open(&files.main, &active).unwrap();
     reader.close().unwrap();
-    let mut writer =
-        LiveWriter::open(&files.main, budget(), &active).unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &active).unwrap();
     writer.close().unwrap();
 }
 
@@ -160,8 +151,7 @@ fn reset_of_unprotected_database_stays_openable() {
 fn initialize_of_unprotected_immutable_source_stays_openable() {
     let files = TestPair::new("initialize-unprotected");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
     // The immutable shape (the sidecar absent — the transition's own
     // fixture pattern), then the initialize transition: the result
@@ -176,8 +166,7 @@ fn initialize_of_unprotected_immutable_source_stays_openable() {
     let active = CancellationToken::new();
     let mut reader = LiveReader::open(&files.main, &active).unwrap();
     reader.close().unwrap();
-    let mut writer =
-        LiveWriter::open(&files.main, budget(), &active).unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &active).unwrap();
     writer.close().unwrap();
 }
 
@@ -188,19 +177,12 @@ fn unprotected_modes_survive_the_transitions() {
     // umask 022 keeps group/other read through both transitions.
     let files = TestPair::new("modes-survive");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
 
     #[cfg(unix)]
     let _umask = UmaskWindow::new(0o022);
-    reset_live_coordination(
-        &files.main,
-        3,
-        reset_policy(),
-        &CancellationToken::new(),
-    )
-        .unwrap();
+    reset_live_coordination(&files.main, 3, reset_policy(), &CancellationToken::new()).unwrap();
     let mode = mode_of(&files.main);
     assert_eq!(
         mode, 0o644,
@@ -229,8 +211,7 @@ fn switch_on_cannot_lock_out_an_unprotected_main() {
     // from the main's own state.
     let files = TestPair::new("switch-on-unprotected");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
     {
         let mut name = files.main.file_name().unwrap().to_os_string();
@@ -240,7 +221,10 @@ fn switch_on_cannot_lock_out_an_unprotected_main() {
     std::env::set_var("IPRANGE_CREATOR_ONLY", "1");
     let result = initialize_live(&files.main, 3, &CancellationToken::new()).unwrap();
     std::env::remove_var("IPRANGE_CREATOR_ONLY");
-    assert_eq!(result.status, iprange_livedb::LiveTransitionStatus::Initialized);
+    assert_eq!(
+        result.status,
+        iprange_livedb::LiveTransitionStatus::Initialized
+    );
 
     let active = CancellationToken::new();
     let mut reader = LiveReader::open(&files.main, &active).unwrap();
@@ -255,8 +239,7 @@ fn switch_on_preserves_an_already_protected_main() {
     // and stays openable.
     let files = TestPair::new("switch-on-protected");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
@@ -271,7 +254,10 @@ fn switch_on_preserves_an_already_protected_main() {
     }
     std::env::remove_var("IPRANGE_CREATOR_ONLY");
     let result = initialize_live(&files.main, 3, &CancellationToken::new()).unwrap();
-    assert_eq!(result.status, iprange_livedb::LiveTransitionStatus::Initialized);
+    assert_eq!(
+        result.status,
+        iprange_livedb::LiveTransitionStatus::Initialized
+    );
     // The PRESERVATION assertion (sol round-4 P2): reopening alone
     // cannot detect a fallback that always records Unprotected — the
     // sidecar itself must record Protected for a protected main.
@@ -296,8 +282,7 @@ fn acl_carrying_main_is_not_classified_protected() {
     // proof; the transition must classify it Unprotected.
     let files = TestPair::new("acl-main");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
@@ -333,7 +318,10 @@ fn acl_carrying_main_is_not_classified_protected() {
     }
     std::env::remove_var("IPRANGE_CREATOR_ONLY");
     let result = initialize_live(&files.main, 3, &CancellationToken::new()).unwrap();
-    assert_eq!(result.status, iprange_livedb::LiveTransitionStatus::Initialized);
+    assert_eq!(
+        result.status,
+        iprange_livedb::LiveTransitionStatus::Initialized
+    );
     let active = CancellationToken::new();
     let mut reader = LiveReader::open(&files.main, &active).unwrap();
     reader.close().unwrap();
@@ -346,8 +334,7 @@ fn special_bits_main_is_not_classified_protected() {
     // must classify Unprotected — the proof would reject setuid.
     let files = TestPair::new("special-bits");
     create_unprotected(&files);
-    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new())
-        .unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     writer.close().unwrap();
     {
         use std::os::unix::fs::PermissionsExt;
@@ -361,7 +348,10 @@ fn special_bits_main_is_not_classified_protected() {
         let _ = fs::remove_file(files.main.with_file_name(name));
     }
     let result = initialize_live(&files.main, 3, &CancellationToken::new()).unwrap();
-    assert_eq!(result.status, iprange_livedb::LiveTransitionStatus::Initialized);
+    assert_eq!(
+        result.status,
+        iprange_livedb::LiveTransitionStatus::Initialized
+    );
     let active = CancellationToken::new();
     let mut reader = LiveReader::open(&files.main, &active).unwrap();
     reader.close().unwrap();

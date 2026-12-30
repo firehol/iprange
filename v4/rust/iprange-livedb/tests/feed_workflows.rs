@@ -82,8 +82,8 @@ fn create_feed_normalizes_reports_and_exposes_ordered_projection() {
         ValueTag::new(b"membership").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
@@ -111,6 +111,7 @@ fn create_feed_normalizes_reports_and_exposes_ordered_projection() {
     assert_eq!(report.removed_addresses, Cardinality129::ZERO);
     prepared.set_metadata_json(b"{\"feed\":\"alpha\"}").unwrap();
     prepared.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     let alpha = reader.lookup_feed("alpha").unwrap().unwrap();
@@ -174,8 +175,8 @@ fn replace_feed_preserves_other_feeds_reports_and_detects_no_change() {
         ValueTag::new(b"membership").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     {
@@ -213,6 +214,7 @@ fn replace_feed_preserves_other_feeds_reports_and_detects_no_change() {
             .unwrap();
         transaction.commit().unwrap();
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut before = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     let alpha_index = before.lookup_feed("alpha").unwrap().unwrap().index;
     let beta_index = before.lookup_feed("beta").unwrap().unwrap().index;
@@ -243,6 +245,7 @@ fn replace_feed_preserves_other_feeds_reports_and_detects_no_change() {
     assert_eq!(report.added_addresses, Cardinality129::from_u64(3));
     assert_eq!(report.removed_addresses, Cardinality129::from_u64(10));
     prepared.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert_eq!(
@@ -325,8 +328,8 @@ fn feed_input_failures_and_cancellation_abort_the_complete_workflow() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();
@@ -407,8 +410,8 @@ fn full_ipv6_feed_cardinality_is_exact() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();

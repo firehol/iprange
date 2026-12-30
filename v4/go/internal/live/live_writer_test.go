@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/firehol/iprange/v4/go/internal/format"
+	"github.com/firehol/iprange/v4/go/internal/mapping"
 	"github.com/firehol/iprange/v4/go/internal/reader"
 	"github.com/firehol/iprange/v4/go/internal/writer"
 )
@@ -540,5 +541,123 @@ func TestReclaimRefusesAnUncommittedReaderSlot(t *testing.T) {
 		t.Fatal("reclaim accepted a reader slot newer than the committed generation")
 	} else {
 		expectCode(t, err, format.CodeFormatInvalid)
+	}
+}
+
+func TestCompletionRecord(t *testing.T) {
+	main := createLiveV4Pair(t, 2)
+	w := openTestLiveWriter(t, main)
+	if err := w.BeginDirect(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.AssignV4(10, 30, 1); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := w.Commit(nil); err != nil || result.Cause != nil || result.Durability != CommitCommitted {
+		t.Fatalf("commit %+v %v", result, err)
+	}
+	w = openTestLiveWriter(t, main)
+	if err := w.sidecar.lockGate(LockExclusive); err != nil {
+		t.Fatal(err)
+	}
+	check := func(id FileIdentity, want bool) {
+		t.Helper()
+		got, err := w.sidecar.completionRecord(id, w.core, false)
+		if err != nil || got != want {
+			t.Fatalf("confirmation = %v, %v, want %v", got, err, want)
+		}
+	}
+	check(w.mainIdentity, true)
+	check(w.sidecar.identity, false)
+	prefix, err := sidecarLength(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailer, err := w.sidecar.mapping.View(prefix, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range trailer {
+		trailer[i] ^= 1
+		check(w.mainIdentity, false)
+		trailer[i] ^= 1
+	}
+	if err := w.sidecar.unlockGate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(main+".readers", int64(prefix+1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := openAny(main + ".readers"); err == nil {
+		t.Fatal("accepted malformed length")
+	}
+	if err := os.Truncate(main+".readers", int64(prefix)); err != nil {
+		t.Fatal(err)
+	}
+	w = openTestLiveWriter(t, main)
+	defer w.Close()
+	if err := w.sidecar.lockGate(LockExclusive); err != nil {
+		t.Fatal(err)
+	}
+	check(w.mainIdentity, false)
+	if err := w.sidecar.unlockGate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestColdProofRejectsResealedPageBeforeReaderOrWriter(t *testing.T) {
+	main := createLiveV4Pair(t, 2)
+	w := openTestLiveWriter(t, main)
+	if err := w.BeginDirect(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.AssignV4(10, 20, 123); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := w.Commit(nil); err != nil || r.Cause != nil {
+		t.Fatalf("commit %v %v", r, err)
+	}
+	if err := os.Truncate(main+".readers", 4096+2*16); err != nil {
+		t.Fatal(err)
+	}
+	m, err := mapping.OpenMutable(main, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := m.PhysicalSize()
+	if err := m.Remap(size); err != nil {
+		t.Fatal(err)
+	}
+	h, err := m.Page(0)
+	if err != nil || !format.HasProof(h) {
+		t.Fatal("missing proof", err)
+	}
+	p, err := m.Page(format.U32(h[264:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p[100] ^= 1
+	if err := format.SealPageChecksum(p); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(main, int64(size)+4096); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := OpenLiveReader(main, nil); err == nil {
+		r.Close()
+		t.Fatal("reader accepted incomplete generation")
+	}
+	if w, err := OpenLiveWriter(main, liveWriterTestBudget(), nil, nil); err == nil {
+		w.Close()
+		t.Fatal("writer accepted incomplete generation")
+	}
+	if st, err := os.Stat(main); err != nil || st.Size() != int64(size)+4096 {
+		t.Fatal("tail changed", err)
 	}
 }

@@ -11,7 +11,9 @@ use crate::mapping::Mapping;
 use crate::membership_view::{self, MembershipView};
 use crate::metadata;
 use crate::process_identity::ProcessIdentity;
-use crate::range_cursor::{DirectCursorV4, DirectCursorV6, RangeDirection};
+use crate::range_cursor::{
+    DirectCursorV4, DirectCursorV6, MembershipCursorV4, MembershipCursorV6, RangeDirection,
+};
 use crate::range_tree;
 use crate::structured_value::{
     self, NetworkEnrichmentV1CursorV4, NetworkEnrichmentV1CursorV6, NetworkEnrichmentV1View,
@@ -78,6 +80,22 @@ impl<'a> GenerationReader<'a> {
     pub(crate) fn direct_cursor_v6(self, direction: RangeDirection) -> Result<DirectCursorV6<'a>> {
         self.require_direct(AddressFamily::Ipv6)?;
         DirectCursorV6::new(self.mapping, &self.meta, direction, self.owner_identity)
+    }
+
+    pub(crate) fn membership_cursor_v4(
+        self,
+        direction: RangeDirection,
+    ) -> Result<MembershipCursorV4<'a>> {
+        membership_view::require_kind(&self.meta, AddressFamily::Ipv4)?;
+        MembershipCursorV4::new(self.mapping, &self.meta, direction, self.owner_identity)
+    }
+
+    pub(crate) fn membership_cursor_v6(
+        self,
+        direction: RangeDirection,
+    ) -> Result<MembershipCursorV6<'a>> {
+        membership_view::require_kind(&self.meta, AddressFamily::Ipv6)?;
+        MembershipCursorV6::new(self.mapping, &self.meta, direction, self.owner_identity)
     }
 
     pub(crate) fn lookup_feed(self, name: &str) -> Result<Option<FeedEntry>> {

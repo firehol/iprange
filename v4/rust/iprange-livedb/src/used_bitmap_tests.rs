@@ -306,7 +306,13 @@ fn membership_limit_and_root_level_shrink_with_the_highest_id() {
     )
     .unwrap());
     store.retire_pages(retired.as_slice()).unwrap();
+    let before = store.pages.len();
     let limit = shrink_membership(&mut store, &mut root, 32_002).unwrap();
+    assert_eq!(store.pages.len(), before);
+    assert_eq!(
+        u64::from_le_bytes(store.pages[root as usize][8..16].try_into().unwrap()),
+        1
+    );
     assert_eq!(limit, 2);
     assert_ne!(root, 0);
     assert_eq!(u16_le(&store.pages[root as usize], 18), 0);

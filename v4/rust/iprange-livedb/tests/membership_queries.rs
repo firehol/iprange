@@ -98,8 +98,8 @@ fn point_names_and_all_pair_aggregation_are_exact() {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(
@@ -116,6 +116,7 @@ fn point_names_and_all_pair_aggregation_are_exact() {
             },
         ],
     );
+    writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(
         &mut writer,
         "b",
@@ -124,6 +125,7 @@ fn point_names_and_all_pair_aggregation_are_exact() {
             to: Ipv4Key(24),
         }],
     );
+    writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(
         &mut writer,
         "c",
@@ -138,6 +140,7 @@ fn point_names_and_all_pair_aggregation_are_exact() {
             },
         ],
     );
+    writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(&mut writer, "empty", &[]);
     writer.close().unwrap();
 
@@ -178,6 +181,55 @@ fn point_names_and_all_pair_aggregation_are_exact() {
     {
         let scope = query.all_feeds(query_budget(), &cancellation).unwrap();
         assert_eq!(scope.feed_count(), 4);
+        let mut exclusive = [Cardinality129::FULL_IPV6_SPACE; 4];
+        let mut all = Collector::default();
+        assert!(scope
+            .aggregate_all_with_exclusive(&mut exclusive[..3], &mut all, &cancellation)
+            .is_err());
+        assert!(all.feeds.is_empty() && all.pairs.is_empty());
+        scope
+            .aggregate_all_with_exclusive(&mut exclusive, &mut all, &cancellation)
+            .unwrap();
+        assert_eq!(exclusive, [7, 7, 6, 0].map(Cardinality129::from_u64));
+        for (name, exclusive) in [("a", 7), ("b", 7), ("c", 6), ("empty", 0)] {
+            let mut sink = Collector::default();
+            let unique = scope
+                .aggregate_target(FeedName::new(name).unwrap(), &mut sink, &cancellation)
+                .unwrap();
+            assert_eq!(unique, Cardinality129::from_u64(exclusive));
+            assert_eq!(sink.feeds.len(), 4);
+            assert_eq!(sink.pairs.len(), 3);
+        }
+        // The smallest viable budget leaves no spare slot for grouping.
+        let mut budget = query_budget();
+        let mut low = 0;
+        while low < budget.max_heap_bytes {
+            let mid = low + (budget.max_heap_bytes - low) / 2;
+            let result = reader
+                .membership_query()
+                .unwrap()
+                .all_feeds(
+                    MembershipQueryBudget {
+                        max_heap_bytes: mid,
+                    },
+                    &cancellation,
+                )
+                .and_then(|small| {
+                    small.aggregate_target(
+                        FeedName::new("a").unwrap(),
+                        &mut Collector::default(),
+                        &cancellation,
+                    )
+                });
+            match result {
+                Ok(count) => {
+                    assert_eq!(count, Cardinality129::from_u64(7));
+                    budget.max_heap_bytes = mid;
+                }
+                Err(iprange_livedb::Error::BudgetExceeded(_)) => low = mid + 1,
+                Err(error) => panic!("{error:?}"),
+            }
+        }
         let mut output = Collector::default();
         let report = scope
             .aggregate(
@@ -186,6 +238,8 @@ fn point_names_and_all_pair_aggregation_are_exact() {
                 &cancellation,
             )
             .unwrap();
+        assert_eq!(all.feeds, output.feeds);
+        assert_eq!(all.pairs, output.pairs);
         assert_eq!(report.scanned_addresses, Cardinality129::from_u64(36));
         assert_eq!(report.feed_result_count, 4);
         assert_eq!(report.pair_result_count, 6);
@@ -224,8 +278,8 @@ fn named_target_and_selected_pair_modes_keep_indexes_inside_the_sdk() {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(
@@ -236,6 +290,7 @@ fn named_target_and_selected_pair_modes_keep_indexes_inside_the_sdk() {
             to: Ipv4Key(9),
         }],
     );
+    writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(
         &mut writer,
         "b",
@@ -244,6 +299,7 @@ fn named_target_and_selected_pair_modes_keep_indexes_inside_the_sdk() {
             to: Ipv4Key(14),
         }],
     );
+    writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     create_feed_v4(
         &mut writer,
         "c",
@@ -335,11 +391,11 @@ fn full_ipv6_cardinality_and_overlap_do_not_wrap() {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
-    let mut writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
     for name in ["all-a", "all-b"] {
+        let mut writer = LiveWriter::open(&file.main, transaction_budget(), &cancellation).unwrap();
         let mut operation = writer
             .begin_create_feed(FeedName::new(name).unwrap(), &cancellation)
             .unwrap();
@@ -355,8 +411,8 @@ fn full_ipv6_cardinality_and_overlap_do_not_wrap() {
             }
             FinishedWorkflow::NoChange(_) => panic!("new feed did not change catalog"),
         }
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 
     let mut reader = LiveReader::open(&file.main, &cancellation).unwrap();
     let scope = reader
@@ -378,6 +434,35 @@ fn full_ipv6_cardinality_and_overlap_do_not_wrap() {
         .iter()
         .all(|result| result.addresses == Cardinality129::FULL_IPV6_SPACE));
     assert_eq!(output.pairs[0].addresses, Cardinality129::FULL_IPV6_SPACE);
+    let mut sink = Collector::default();
+    let exclusive = scope
+        .aggregate_target(FeedName::new("all-b").unwrap(), &mut sink, &cancellation)
+        .unwrap();
+    assert_eq!(exclusive, Cardinality129::ZERO);
+    assert_eq!(sink.pairs, output.pairs);
+    let one = reader
+        .membership_query()
+        .unwrap()
+        .named_feeds(
+            &[FeedName::new("all-b").unwrap()],
+            query_budget(),
+            &cancellation,
+        )
+        .unwrap();
+    assert_eq!(
+        one.aggregate_target(
+            FeedName::new("all-b").unwrap(),
+            &mut Collector::default(),
+            &cancellation
+        )
+        .unwrap(),
+        Cardinality129::FULL_IPV6_SPACE
+    );
+    let mut exclusive = [Cardinality129::ZERO];
+    one.aggregate_all_with_exclusive(&mut exclusive, &mut Collector::default(), &cancellation)
+        .unwrap();
+    assert_eq!(exclusive, [Cardinality129::FULL_IPV6_SPACE]);
+    drop(one);
     drop(scope);
     reader.close().unwrap();
 }

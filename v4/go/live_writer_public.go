@@ -19,8 +19,9 @@ import (
 
 // LiveWriter is the exclusive writer of one live database (Rust
 // LiveWriter). It holds the shared main lifetime lock and the exclusive
-// sidecar writer lease from OpenLiveWriter until Close; readers keep
-// registering and committing through the reader table while it is open.
+// sidecar writer lease until publication or Close. A successful Commit
+// closes the writer. Open a fresh writer for the next publication.
+// Close discards any pending draft and is safe to repeat.
 type LiveWriter struct {
 	lw *live.LiveWriter
 }

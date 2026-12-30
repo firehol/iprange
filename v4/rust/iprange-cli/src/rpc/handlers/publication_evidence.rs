@@ -101,9 +101,7 @@ pub(crate) fn access_policy_name(value: AccessPolicy) -> &'static str {
 fn live_lineage_name(value: LiveLineage) -> &'static str {
     match value {
         LiveLineage::SameGenerationExactBytes => "same_generation_exact_bytes",
-        LiveLineage::SameGenerationPhysicalBytesChanged => {
-            "same_generation_physical_bytes_changed"
-        }
+        LiveLineage::SameGenerationPhysicalBytesChanged => "same_generation_physical_bytes_changed",
         LiveLineage::AdvancedGeneration => "advanced_generation",
     }
 }
@@ -200,10 +198,7 @@ pub(crate) fn decode_publication_result(value: &Value) -> Result<PublicationResu
                         .into(),
                 );
             }
-            Some(value) => Some(lifecycle_live::hex16(
-                value,
-                "later_attempt_or_sidecar_id",
-            )?),
+            Some(value) => Some(lifecycle_live::hex16(value, "later_attempt_or_sidecar_id")?),
             None => None,
         },
         later_selected_transaction_id: match result.get("later_selected_transaction_id") {
@@ -226,10 +221,7 @@ pub(crate) fn decode_publication_result(value: &Value) -> Result<PublicationResu
                         .into(),
                 );
             }
-            Some(value) => Some(lifecycle_live::hex16(
-                value,
-                "later_selected_commit_nonce",
-            )?),
+            Some(value) => Some(lifecycle_live::hex16(value, "later_selected_commit_nonce")?),
             None => None,
         },
         main_access_policy: decode_access_policy(&result["main_access_policy"])?,
@@ -271,10 +263,7 @@ fn decode_publication_attempt(value: &Value) -> Result<PublicationAttempt, Strin
     )?;
     Ok(PublicationAttempt {
         database_id: lifecycle_live::hex16(&attempt["database_id"], "database_id")?,
-        transaction_id: lifecycle_live::decimal_u64(
-            &attempt["transaction_id"],
-            "transaction_id",
-        )?,
+        transaction_id: lifecycle_live::decimal_u64(&attempt["transaction_id"], "transaction_id")?,
         commit_nonce: lifecycle_live::hex16(&attempt["commit_nonce"], "commit_nonce")?,
         publication_attempt_id: lifecycle_live::hex16(
             &attempt["publication_attempt_id"],
@@ -308,9 +297,7 @@ fn decode_publication_attempt(value: &Value) -> Result<PublicationAttempt, Strin
             &attempt["reservation_identity"],
             "reservation_identity",
         )?,
-        creation_security: lifecycle_live::decode_creation_security(
-            &attempt["creation_security"],
-        )?,
+        creation_security: lifecycle_live::decode_creation_security(&attempt["creation_security"])?,
     })
 }
 
@@ -342,7 +329,9 @@ fn decode_previous_destination(
 ) -> Result<Option<PreviousDestination>, String> {
     match value {
         Some(value) if value.is_null() => {
-            return Err("previous_destination must not be null; absent is the only absent form".into());
+            return Err(
+                "previous_destination must not be null; absent is the only absent form".into(),
+            );
         }
         Some(value) => {
             let previous = lifecycle_live::object(value, "previous_destination")?;
@@ -385,8 +374,7 @@ fn decode_destination_content(value: &Value) -> Result<DestinationContent, Strin
         "other" => Ok(DestinationContent::Other),
         "unclassified" => Ok(DestinationContent::Unclassified),
         _ => Err(
-            "destination_content must be desired, previous, absent, other, or unclassified"
-                .into(),
+            "destination_content must be desired, previous, absent, other, or unclassified".into(),
         ),
     }
 }
@@ -396,7 +384,9 @@ fn decode_later_canonical(value: &Value) -> Result<LaterCanonical, String> {
         "none" => Ok(LaterCanonical::None),
         "reservation_or_transition" => Ok(LaterCanonical::ReservationOrTransition),
         "ready_live_sidecar" => Ok(LaterCanonical::ReadyLiveSidecar),
-        _ => Err("later_canonical must be none, reservation_or_transition, or ready_live_sidecar".into()),
+        _ => Err(
+            "later_canonical must be none, reservation_or_transition, or ready_live_sidecar".into(),
+        ),
     }
 }
 
@@ -469,7 +459,12 @@ pub(crate) fn decode_cleanup_artifact(value: &Value) -> Result<CleanupArtifact, 
             "basename_encoding",
             "error",
         ],
-        &["identity", "creation_security", "unpublished_tail", "basename"],
+        &[
+            "identity",
+            "creation_security",
+            "unpublished_tail",
+            "basename",
+        ],
         "cleanup artifact",
     )?;
     Ok(CleanupArtifact {

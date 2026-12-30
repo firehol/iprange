@@ -233,6 +233,7 @@ fn classify(file: &std::fs::File, attempt: &CommitResult) -> Result<Classificati
     let page0 = mapping.page(0, 2)?;
     let page1 = mapping.page(1, 2)?;
     let selected = bootstrap::open_meta_pages(page0, page1, physical_bytes, OpenMode::Writer)?;
+    crate::close_proof::verify_file(file, &mapping, &selected)?;
     let resolution = match bootstrap::resolve_commit_attempt(
         page0,
         page1,
@@ -318,6 +319,7 @@ fn classify_selected(file: &std::fs::File, resolution: CommitResolution) -> Resu
     let page0 = mapping.page(0, 2)?;
     let page1 = mapping.page(1, 2)?;
     let selected = bootstrap::open_meta_pages(page0, page1, physical_bytes, OpenMode::Writer)?;
+    crate::close_proof::verify_file(file, &mapping, &selected)?;
     Ok(classification(resolution, selected))
 }
 

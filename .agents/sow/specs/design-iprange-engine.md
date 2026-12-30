@@ -296,9 +296,20 @@ trimmed only after durable publication. Readers accept the preceding longer
 header solely as generation evidence under the binary format rules. Explicit bounded
 `Reclaim` holds the operation gate from its stable reader-table scan through
 publication and moves only complete reader-safe transaction groups into the
-free bitmap. Later allocation takes the lowest eligible free page before tail
-growth. The existence of unrelated active readers does not create an
+free bitmap. Small updates can defer free bits in a fixed-size draft
+buffer. Search includes those bits and prefers contiguous runs in file
+order before isolated holes and tail growth. The existence of unrelated active readers does not create an
 append-only allocation fallback and does not require all readers to quiesce.
+
+For up to two buffered membership deltas without spill, a writer can
+publish changed positive owner counts in the linked header. This avoids
+copying the dictionary path for an existing ID. Returning to the stored
+count removes the override. Removing the last owner still deletes the
+entry. Bulk changes fold affected counts into leaves and a full table
+sends additional IDs through the ordinary dictionary path. Untouched
+overrides survive publication. Validators pin the table with the selected
+generation before releasing the registration gate. Rebuilding the
+dictionary materializes counts from ownership.
 
 There is no permanent transaction history. Open and normal operation must not
 materialize allocator state proportional to file size or past transaction
@@ -659,3 +670,36 @@ Higher IDs and budgets too small for a counter use the normal reference
 batch. Write deferred counts when visiting the ID leaves to seal checksums.
 Reject unresolved counts before publication. This avoids repeatedly loading
 scattered dictionary pages and adds no flush or change to the file format.
+
+### Rust membership traversal
+
+On a live or immutable membership reader, use `membership_cursor_v4` or
+`membership_cursor_v6` with `RangeDirection` to visit the whole table once.
+Each `next_range` returns inclusive bounds and a lazy `MembershipView` tied
+to the pinned generation. A view survives cursor movement. Seek returns
+the containing interval or the nearest interval in the chosen direction.
+Use feed indices from the same reader. Direct and structured tables reject
+these cursors. Use a named feed cursor for a single projection.
+
+Use `MembershipScope::aggregate_target` to obtain all scoped totals, each
+pair with the target, and the number of addresses exclusive to the target
+within this scope. A named subset ignores feeds outside the scope. A full
+catalog checks every membership word for inactive bits. Target aggregation
+groups disjoint ranges by private membership identity within the caller's
+heap budget (up to 131072 slots). Collisions contribute the displaced
+count before reuse. A single stack slot suffices without spare heap.
+The scan preserves 129-bit counts and never exposes dictionary IDs.
+
+For several targets in one generation, `aggregate_all_with_exclusive`
+fills a caller-owned slice of exclusive counts in scope order and emits
+totals and pairs. Use exactly one slot per feed. Pairs follow nested scope
+order, each left position followed by all later right positions. The scan
+uses the same bounded grouping as target aggregation. Discard output on
+failure. For reuse, verify the pinned database ID, transaction and commit
+nonce on every request.
+
+Rust first-seen refresh may synchronously report each added interval
+through the removal sink's optional addition method. Report only newly
+covered addresses, before commit, in address order. Do not rely on an
+ordering between additions and buffered removals. A sink error aborts
+the refresh. No additional disk state, C ABI or wire record is required.

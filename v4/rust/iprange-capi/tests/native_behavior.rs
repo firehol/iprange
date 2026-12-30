@@ -104,13 +104,11 @@ fn native_c_creator_only_opt_out_is_observable() {
     let out_mode = creator_only_mode_of(&opt_out);
     let in_mode = creator_only_mode_of(&opt_in);
     assert_eq!(
-        out_mode,
-        0o644,
+        out_mode, 0o644,
         "creator_only=0 must leave the unprotected process default (umask applied)"
     );
     assert_eq!(
-        in_mode,
-        0o600,
+        in_mode, 0o600,
         "creator_only=2 must request the proof (the 0600 floor)"
     );
 }

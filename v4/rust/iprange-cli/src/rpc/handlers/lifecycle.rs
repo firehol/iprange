@@ -1140,8 +1140,8 @@ mod tests {
             ValueTag::new(b"tag").unwrap(),
             7,
             &iprange_livedb::CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         let value = create_result(&result).unwrap();
         assert_eq!(value["state"], "created");
@@ -1840,18 +1840,14 @@ mod creator_only_member_tests {
 
         let mut null_flag = with_flag.clone();
         null_flag["creator_only"] = Value::Null;
-        assert!(
-            validate_database_create(&null_flag)
-                .unwrap_err()
-                .contains("creator_only must be a boolean")
-        );
+        assert!(validate_database_create(&null_flag)
+            .unwrap_err()
+            .contains("creator_only must be a boolean"));
 
         let mut string_flag = with_flag;
         string_flag["creator_only"] = json!("true");
-        assert!(
-            validate_database_create(&string_flag)
-                .unwrap_err()
-                .contains("creator_only must be a boolean")
-        );
+        assert!(validate_database_create(&string_flag)
+            .unwrap_err()
+            .contains("creator_only must be a boolean"));
     }
 }

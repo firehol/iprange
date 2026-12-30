@@ -65,17 +65,16 @@ mod platform {
         {
             return Err(fail_source(source, cause, None));
         }
-        let (attempt, file) =
-            match publication::workflow::create_following(
-                destination_path,
-                publication_policy,
-                source_requires_creator_only(source_path),
-            ) {
-                Ok(output) => output,
-                Err(failure) => {
-                    return Err(fail_source(source, failure.cause, failure.discarded));
-                }
-            };
+        let (attempt, file) = match publication::workflow::create_following(
+            destination_path,
+            publication_policy,
+            source_requires_creator_only(source_path),
+        ) {
+            Ok(output) => output,
+            Err(failure) => {
+                return Err(fail_source(source, failure.cause, failure.discarded));
+            }
+        };
         if source.identity().bytes == attempt.identity().encode() {
             return Err(fail_attempt(
                 source,

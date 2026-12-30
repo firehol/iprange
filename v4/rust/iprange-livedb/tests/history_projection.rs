@@ -62,8 +62,8 @@ fn create(path: &Path, family: AddressFamily, kind: ValueKind, tag: ValueTag) {
         tag,
         4,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 }
 
@@ -183,6 +183,7 @@ fn projects_multiple_windows_once_and_preserves_unrelated_feeds() {
             to: Ipv4Key(15),
         }],
     );
+    writer = LiveWriter::open(&destination_path, budget(), &cancellation).unwrap();
     create_feed(
         &mut writer,
         "recent",
@@ -191,6 +192,7 @@ fn projects_multiple_windows_once_and_preserves_unrelated_feeds() {
             to: Ipv4Key(19),
         }],
     );
+    writer = LiveWriter::open(&destination_path, budget(), &cancellation).unwrap();
     create_feed(
         &mut writer,
         "very-recent",
@@ -199,6 +201,7 @@ fn projects_multiple_windows_once_and_preserves_unrelated_feeds() {
             to: Ipv4Key(35),
         }],
     );
+    writer = LiveWriter::open(&destination_path, budget(), &cancellation).unwrap();
     let mut source = LiveReader::open(&source_path, &cancellation).unwrap();
     let windows = [
         HistoryWindow {
@@ -255,6 +258,7 @@ fn projects_multiple_windows_once_and_preserves_unrelated_feeds() {
     assert_eq!(report.windows[2].after_addresses, Cardinality129::ZERO);
 
     commit_history_with_metadata(result, br#"{"history":true}"#);
+    writer = LiveWriter::open(&destination_path, budget(), &cancellation).unwrap();
 
     let mut destination = LiveReader::open(&destination_path, &cancellation).unwrap();
     assert_feed_v4(
@@ -364,6 +368,7 @@ fn immutable_empty_source_keeps_empty_feeds_and_rejects_invalid_requests_cleanly
     assert_eq!(result.report().source_addresses, Cardinality129::ZERO);
     assert!(result.report().windows[0].created);
     commit_history(result);
+    writer = LiveWriter::open(&destination_path, budget(), &cancellation).unwrap();
 
     assert!(writer
         .project_history(

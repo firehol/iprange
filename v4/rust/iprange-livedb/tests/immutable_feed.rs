@@ -88,6 +88,20 @@ fn unordered_ipv4_input_is_normalized_in_one_published_file() {
     assert_eq!(result.report.addresses, Cardinality129::from_u64(21));
 
     let reader = ImmutableReader::open(&path).unwrap();
+    let mut all = reader
+        .membership_cursor_v4(RangeDirection::Backward)
+        .unwrap();
+    let last = all.next_range().unwrap().unwrap();
+    assert_eq!((last.from, last.to), (Ipv4Key(30), Ipv4Key(30)));
+    all.seek(Ipv4Key(24)).unwrap();
+    let previous = all.next_range().unwrap().unwrap();
+    assert_eq!((previous.from, previous.to), (Ipv4Key(1), Ipv4Key(20)));
+    assert!(all.next_range().unwrap().is_none());
+    assert_eq!(last.membership.word(0).unwrap(), Some(1));
+    assert!(matches!(
+        reader.membership_cursor_v6(RangeDirection::Forward),
+        Err(Error::WrongAddressFamily(_))
+    ));
     let info = reader.info();
     assert_eq!(info.value_kind, ValueKind::Membership);
     assert_eq!(info.transaction_id, 1);
@@ -140,6 +154,12 @@ fn empty_feed_and_full_ipv6_space_are_exact() {
     assert!(reader.lookup_feed("source").unwrap().is_some());
     assert_eq!(reader.info().range_record_count, 0);
 
+    assert!(reader
+        .membership_cursor_v4(RangeDirection::Forward)
+        .unwrap()
+        .next_range()
+        .unwrap()
+        .is_none());
     let full = [AddressRange {
         from: Ipv6Key::MIN,
         to: Ipv6Key::MAX,
@@ -157,6 +177,14 @@ fn empty_feed_and_full_ipv6_space_are_exact() {
     .unwrap();
     assert_eq!(result.report.addresses, Cardinality129::FULL_IPV6_SPACE);
     let reader = ImmutableReader::open(&full_path).unwrap();
+    let mut all = reader
+        .membership_cursor_v6(RangeDirection::Forward)
+        .unwrap();
+    all.seek(Ipv6Key::MAX).unwrap();
+    let item = all.next_range().unwrap().unwrap();
+    assert_eq!((item.from, item.to), (Ipv6Key::MIN, Ipv6Key::MAX));
+    assert!(item.membership.contains_index(0).unwrap());
+    assert!(all.next_range().unwrap().is_none());
     let mut cursor = reader
         .feed_range_cursor_v6("source", RangeDirection::Forward)
         .unwrap();

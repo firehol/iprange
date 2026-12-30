@@ -81,7 +81,14 @@ func contentEvidence(file *os.File, check func() error) (*publicationOutputEvide
 	if err != nil {
 		return nil, err
 	}
-	meta, err := bootstrap.OpenMeta(page0, page1, byteLength, bootstrap.ModeImmutableReader)
+	selected, err := bootstrap.OpenValue(page0, page1, byteLength, bootstrap.ModeImmutableReader)
+	var meta format.Meta
+	if err == nil {
+		meta = selected.Meta
+		if format.HasProof(page0) || format.HasProof(page1) {
+			err = mapped.VerifyClose(selected.SelectedMetaPage, nil)
+		}
+	}
 	if err != nil {
 		if maintenanceFormatClass(err) {
 			return nil, nil

@@ -76,7 +76,7 @@ func MetadataChunkFields(page []byte, pageNumber uint32, pageCount uint64, expec
 		U16(page[20:22]) != uint16(MetadataDataOffset+int(chunk.ChunkLen)) ||
 		U16(page[22:24]) != PageSize ||
 		U16(page[16:18]) != 1 ||
-		U16(page[18:20]) != 0 ||
+		PageLevel(page) != 0 ||
 		!metadataLinkValid(pageNumber, chunk.Next, pageCount, final) {
 		return chunk, false
 	}

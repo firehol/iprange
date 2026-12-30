@@ -494,30 +494,52 @@ of heap; RSS is process-wide, and not every shape uses less peak memory.
 
 ## Live write lifecycle
 
-Keep one writer open. Stage changes in a copy-on-write transaction, explicitly
-commit once at the visibility boundary, check durability and cleanup, then
-close. Closing an unfinished draft aborts it. Existing readers keep their
+Open one writer per batch. Stage changes in a copy-on-write transaction.
+A successful explicit commit publishes the batch and closes the writer.
+Check the durability and cleanup results. Closing an unfinished draft aborts it. Existing readers keep their
 generation. New readers select the complete published generation.
 
 An ordinary Rust draft samples the oldest registered reader under the gate.
 Readers arriving later can only pin the base or newer. The draft moves whole
-safe retirement groups into the free bitmap before edits. Private scratch and
-low free pages precede file growth. Newly replaced pages remain protected
+safe retirement groups into the free bitmap before edits. Small groups
+can keep up to 32 free bits pending. Taking a pending page cancels its
+addition and avoids copying a bitmap leaf just to undo the change.
+Private scratch and
+free pages precede file growth. Both SDKs continue a free run or search the
+regions in file order for the first adjacent pair within a region.
+They reuse the lowest isolated hole when no pair remains. The allocator
+can refill its four reserve slots from existing free space without
+copying additional bitmap pages. They claim one page at a time. Newly replaced pages remain protected
 until a later draft. No periodic reclamation job is needed.
 
-Publication syncs private pages, writes the alternate header, then syncs it.
-Only then may the file lose a free suffix. A valid longer predecessor proves
-generation continuity in both current readers but is never mapped. A failed
-physical trim leaves a committed update with cleanup pending. Reopen retries
-cleanup. Older SDK builds may refuse a shortened live file.
+On Linux, Rust and Go seal a linked list of the changed pages, write the
+alternate header and call fsync once on the main file. Other platforms
+retain the separate data and header barriers. Only after successful sync
+may the writer record completion and trim an unused suffix. A failed
+physical trim leaves a committed update with cleanup pending.
 
-Writer open refreshes the mapping after claiming the writer slot. If a
-previous writer left retired pages or a pending trim, open first syncs the
-visible header. This protects the last durable generation if the previous
-process stopped before its final sync. This recovery step is separate from
-the two publication barriers. Holding the writer open avoids repeating it
-between transactions. The Go reader supports the same shorter files. The
-Go writer still uses its explicit reclamation operation.
+Rust and Go can keep up to 128 changed membership owner counts in
+the linked header, avoiding dictionary rewrites for small edits.
+Earlier binaries cannot read a populated table. Upgrade all readers,
+writers and workers together. Keep a stopped copy of the database with
+the old binaries for rollback. Restoring it loses later updates.
+
+The optional 32-byte reader-table trailer binds completion to the files
+and exact header. A missing or mismatched record requires verification
+of the changed pages for linked headers. Before reusing retired pages
+or trimming surplus bytes the writer may also need a recovery sync.
+A damaged chain blocks admission. Use offline recovery to inspect
+the candidates. Upgrade all readers and writers together before the
+first linked publication. Older SDKs cannot open the new format.
+
+## Editing one feed
+
+Use `MembershipTransaction::apply_feed_v4` or `apply_feed_v6` with
+a current feed reference and inclusive endpoints. Union adds the feed
+and difference removes it while preserving other feeds. The same methods
+also support replacement, intersection and symmetric difference. A feed
+alone enters the dictionary only when it is a result. Use the existing
+membership builder for combinations of multiple feeds.
 
 ## Combining many membership files
 
@@ -527,3 +549,35 @@ can use spare input cache shares for recurring output combinations.
 This stays within the caller's heap budget. A miss always uses the normal
 dictionary lookup. The event queue advances the earliest input in place,
 preserving source order at equal addresses.
+
+### Rust membership traversal
+
+On a live or immutable membership reader, use `membership_cursor_v4` or
+`membership_cursor_v6` with `RangeDirection` to visit the whole table once.
+Each `next_range` returns inclusive bounds and a lazy `MembershipView` tied
+to the pinned generation. A view survives cursor movement. Seek returns
+the containing interval or the nearest interval in the chosen direction.
+Use feed indices from the same reader. Direct and structured tables reject
+these cursors. Use a named feed cursor for a single projection.
+
+Use `MembershipScope::aggregate_target` to obtain all scoped totals, each
+pair with the target, and the number of addresses exclusive to the target
+within this scope. A named subset ignores feeds outside the scope. A full
+catalog checks every membership word for inactive bits. Target aggregation
+groups disjoint ranges by private membership identity within the caller's
+heap budget (up to 131072 slots). Collisions contribute the displaced
+count before reuse. A single stack slot suffices without spare heap.
+The scan preserves 129-bit counts and never exposes dictionary IDs.
+
+For several targets in one generation, `aggregate_all_with_exclusive`
+fills a caller-owned slice of exclusive counts in scope order and emits
+totals and pairs. Use exactly one slot per feed. Pairs follow nested scope
+order, each left position followed by all later right positions. The scan
+uses the same bounded grouping as target aggregation. Discard output on
+failure. For reuse, verify the pinned database ID, transaction and commit
+nonce on every request.
+
+First-seen refresh sinks may implement `FirstSeenRemovalSink::addition`
+to observe inclusive newly covered ranges in address order for either
+family. Observations are provisional until commit. Discard them on failure
+or abort. Removal-only closures keep their previous behavior.

@@ -48,9 +48,10 @@ type WriterInfo struct {
 // of the committed generation plus the declared page budget (Rust
 // WriterCore). At most one unpublished COW draft exists in later chunks.
 type Core struct {
-	m      *mapping.Mapping
-	base   bootstrap.Result
-	budget PageBudget
+	m       *mapping.Mapping
+	base    bootstrap.Result
+	revised bool
+	budget  PageBudget
 	// draft is the open COW transaction, or nil (Rust WriterCore::draft;
 	// installed by the workflows and by reclamation).
 	draft *Draft
@@ -120,14 +121,30 @@ func OpenWriter(path string, budget PageBudget, check func(clean string) error) 
 	return openWriter(path, budget, check, mapping.OpenMutable)
 }
 
-// OpenWriterLive maps path read-write under the shared lifetime lock for
-// the live writer (Rust open_main: lock_file(MAIN_LIFETIME_LOCK, Shared)
-// then WriterCore::map_writer): writer exclusivity comes from the sidecar
-// writer claim taken by the live writer open, not from the exclusive
-// lock. The mapping, bootstrap, remap, and terminal identity checks are
-// identical to OpenWriter.
-func OpenWriterLive(path string, budget PageBudget, check func(clean string) error) (*Core, error) {
-	return openWriter(path, budget, check, mapping.OpenMutableShared)
+// OpenWriterLive defers full selection and remapping until the exclusive gate.
+func OpenWriterLive(path string, budget PageBudget, check func(string) error) (*Core, error) {
+	m, err := mapping.OpenMutableShared(path, check)
+	if err != nil {
+		return nil, err
+	}
+	p0, err := m.Page(0)
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	p1, err := m.Page(1)
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	id, err := bootstrap.DatabaseIDFromPages(p0, p1)
+	if err != nil {
+		m.Close()
+		return nil, err
+	}
+	c := &Core{m: m, budget: budget}
+	c.base.Meta.DatabaseID = id
+	return c, nil
 }
 
 // openWriter maps path read-write under one lifetime-lock mode and runs
@@ -217,6 +234,7 @@ func (c *Core) rebootstrap() error {
 		return err
 	}
 	c.base = *res
+	c.revised = format.HasProof([2][]byte{p0, p1}[res.SelectedMetaPage])
 	return nil
 }
 
@@ -228,9 +246,27 @@ func (c *Core) rebootstrap() error {
 // already updated (Rust parity), so a retried trim is a no-op: the caller
 // must abort on the error and let the next open re-trim.
 func (c *Core) TrimCommittedTail() error {
+	return c.TrimSelectedTail(false, nil)
+}
+
+// SelectedHeader is borrowed until the next remap.
+func (c *Core) SelectedHeader() ([]byte, error) {
+	return c.m.Page(uint32(c.base.SelectedMetaPage))
+}
+
+func (c *Core) TrimSelectedTail(confirmed bool, check func() error) error {
 	excess := c.base.PhysicalBytes != c.base.CommittedBytes
 	// A surviving header must be durable before its retired pages are reused.
-	if excess || c.base.Meta.RetirementRoot != 0 {
+	revised := c.revised
+	if !confirmed && revised {
+		if err := c.m.Remap(c.base.CommittedBytes); err != nil {
+			return err
+		}
+		if err := c.m.VerifyClose(c.base.SelectedMetaPage, check); err != nil {
+			return err
+		}
+	}
+	if !confirmed && (revised || excess || c.base.Meta.RetirementRoot != 0) {
 		if err := c.m.SyncFile(); err != nil {
 			return err
 		}

@@ -335,7 +335,8 @@ fn create(
     let identity = regular_identity(&file, directory.identity())
         .map_err(|error| Problem::namespace(&error))?;
     if !unprotected {
-        security::secure_creator_only(&file, &profile).map_err(|error| Problem::namespace(&error))?;
+        security::secure_creator_only(&file, &profile)
+            .map_err(|error| Problem::namespace(&error))?;
     }
     checkpoint_envelope(
         directory,

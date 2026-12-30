@@ -17,9 +17,9 @@ import (
 // page magic, zero flags, and the fixed 32-byte header size.
 func PageCommonValid(page []byte) bool {
 	return len(page) == PageSize &&
-		magic4(page, PageMagic[:]) &&
-		page[HeaderFlags] == 0 &&
-		U16(page[HeaderSizePos:HeaderSizePos+2]) == SlottedHeaderSize
+		(string(page[:4]) == linkedMagic || magic4(page, PageMagic[:]) &&
+			page[HeaderFlags] == 0 &&
+			U16(page[HeaderSizePos:HeaderSizePos+2]) == SlottedHeaderSize)
 }
 
 // PageBornValid mirrors page_header::born_valid: a nonzero born
@@ -70,11 +70,11 @@ func ParseTreeHeader(page []byte, selectedTxn uint64, branchType, leafType PageT
 	}
 	header := PageHeader{
 		PageType:   PageType(page[HeaderType]),
-		PageFlags:  page[HeaderFlags],
-		HeaderSize: U16(page[HeaderSizePos : HeaderSizePos+2]),
+		PageFlags:  0,
+		HeaderSize: SlottedHeaderSize,
 		BornTxn:    U64(page[HeaderBorn : HeaderBorn+8]),
 		ItemCount:  U16(page[HeaderCount : HeaderCount+2]),
-		Level:      U16(page[HeaderLevel : HeaderLevel+2]),
+		Level:      PageLevel(page),
 		Lower:      U16(page[HeaderLower : HeaderLower+2]),
 		Upper:      U16(page[HeaderUpper : HeaderUpper+2]),
 		Aux:        U32(page[HeaderAux : HeaderAux+4]),
@@ -143,11 +143,11 @@ func InspectTreeHeader(page []byte, selectedTxn uint64, branchType, leafType byt
 func decodeRawPageHeader(page []byte) PageHeader {
 	return PageHeader{
 		PageType:   PageType(page[HeaderType]),
-		PageFlags:  page[HeaderFlags],
-		HeaderSize: U16(page[HeaderSizePos : HeaderSizePos+2]),
+		PageFlags:  0,
+		HeaderSize: SlottedHeaderSize,
 		BornTxn:    U64(page[HeaderBorn : HeaderBorn+8]),
 		ItemCount:  U16(page[HeaderCount : HeaderCount+2]),
-		Level:      U16(page[HeaderLevel : HeaderLevel+2]),
+		Level:      PageLevel(page),
 		Lower:      U16(page[HeaderLower : HeaderLower+2]),
 		Upper:      U16(page[HeaderUpper : HeaderUpper+2]),
 		Aux:        U32(page[HeaderAux : HeaderAux+4]),

@@ -98,7 +98,9 @@ pub fn run(prog: &OsStr, args: &[OsString]) -> i32 {
                 return 0;
             }
             "--has-filelist-loading" | "--has-directory-loading" => {
-                crate::legacy::argv::eprint_line(&format!("yes, @filename and @directory support is present."));
+                crate::legacy::argv::eprint_line(&format!(
+                    "yes, @filename and @directory support is present."
+                ));
                 return 0;
             }
             "--has-ipv6" => {
@@ -333,7 +335,9 @@ pub fn run(prog: &OsStr, args: &[OsString]) -> i32 {
     // the IPv4 twin prints one debug note first).
     if options.sources.is_empty() {
         if options.debug && options.family == Family::V4 {
-            crate::legacy::argv::eprint_line(&format!("iprange: No input files provided, reading from stdin"));
+            crate::legacy::argv::eprint_line(&format!(
+                "iprange: No input files provided, reading from stdin"
+            ));
         }
         options.sources.push(SourceSpec {
             kind: SourceKind::Path,

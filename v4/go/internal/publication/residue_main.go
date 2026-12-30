@@ -11,6 +11,7 @@ import (
 	"os"
 
 	"github.com/firehol/iprange/v4/go/internal/bootstrap"
+	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/live"
 	"github.com/firehol/iprange/v4/go/internal/mapping"
 	"github.com/firehol/iprange/v4/go/internal/security"
@@ -163,7 +164,14 @@ func readResidueTuple(mapped *mapping.Mapping, byteLength uint64) (*residueTuple
 	if err != nil {
 		return nil, sdkProblem(err)
 	}
-	meta, err := bootstrap.OpenMeta(page0, page1, byteLength, bootstrap.ModeImmutableReader)
+	selected, err := bootstrap.OpenValue(page0, page1, byteLength, bootstrap.ModeImmutableReader)
+	var meta format.Meta
+	if err == nil {
+		meta = selected.Meta
+		if format.HasProof(page0) || format.HasProof(page1) {
+			err = mapped.VerifyClose(selected.SelectedMetaPage, nil)
+		}
+	}
 	if err != nil {
 		return nil, nil
 	}

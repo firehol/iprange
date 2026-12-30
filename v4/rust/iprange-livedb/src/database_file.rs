@@ -110,6 +110,9 @@ pub(crate) fn map_reader(file: File, mode: OpenMode) -> Result<(Mapping, Bootstr
     let mut mapping = Mapping::read_only(file, (2 * PAGE_SIZE) as u64)?;
     let bootstrap = bootstrap_mapping(&mapping, physical_bytes, mode)?;
     mapping.remap(bootstrap.committed_bytes)?;
+    if mode == OpenMode::ImmutableReader {
+        crate::close_proof::verify(&mapping, &bootstrap)?;
+    }
     Ok((mapping, bootstrap))
 }
 
@@ -143,10 +146,12 @@ pub(crate) fn bootstrap_file(file: &File, mode: OpenMode) -> Result<Bootstrap> {
     let physical_bytes = file.metadata()?.len();
     bootstrap::require_geometry(physical_bytes)?;
     let mapping = Mapping::read_only_view(file, (2 * PAGE_SIZE) as u64)?;
-    bootstrap_mapping(&mapping, physical_bytes, mode)
+    let selected = bootstrap_mapping(&mapping, physical_bytes, mode)?;
+    crate::close_proof::verify_file(file, &mapping, &selected)?;
+    Ok(selected)
 }
 
-pub(crate) fn bootstrap_file_faultable(file: &File, mode: OpenMode) -> Result<Bootstrap> {
+pub(crate) fn bootstrap_headers_faultable(file: &File, mode: OpenMode) -> Result<Bootstrap> {
     require_regular_file(file)?;
     let physical_bytes = file.metadata()?.len();
     bootstrap::require_geometry(physical_bytes)?;

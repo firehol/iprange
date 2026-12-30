@@ -147,7 +147,12 @@ pub(super) fn live_direct_random_lookup_v6(size: usize) -> Result<ScenarioResult
         })
     });
     let hits = operation?;
-    require_count("live random direct v6 lookup", hits, work_units, "addresses")?;
+    require_count(
+        "live random direct v6 lookup",
+        hits,
+        work_units,
+        "addresses",
+    )?;
     close_reader(&mut reader)?;
     result(
         "live-direct-random-lookup-v6",

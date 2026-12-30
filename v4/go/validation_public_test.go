@@ -156,6 +156,7 @@ func TestPublicValidateLiveAfterRetainedCapacity(t *testing.T) {
 	if result, err := transaction.Commit(); err != nil || result.Status != CommitCommitted {
 		t.Fatalf("Commit: %v (result %+v)", err, result)
 	}
+	writer = openTestGeneration(t, main)
 	transaction, err = writer.BeginDirect(nil)
 	if err != nil {
 		t.Fatalf("BeginDirect 2: %v", err)

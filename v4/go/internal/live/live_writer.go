@@ -161,7 +161,11 @@ func OpenLiveWriter(path string, budget writer.PageBudget, namespace func(clean 
 	if err := checkpoint(check); err != nil {
 		return unlockGate(err)
 	}
-	if err := core.TrimCommittedTail(); err != nil {
+	confirmed, err := sidecar.completionRecord(mainIdentity, core, false)
+	if err != nil {
+		return unlockGate(err)
+	}
+	if err := core.TrimSelectedTail(confirmed, check); err != nil {
 		return unlockGate(err)
 	}
 	if err := checkpoint(check); err != nil {
@@ -389,7 +393,7 @@ func (w *LiveWriter) Commit(check func() error) (LiveCommitResult, error) {
 		return w.failedResult(attempt, CommitNotCommitted, cause), nil
 	}
 	result := w.finishCommitLocked(attempt, check)
-	w.applyCommitUnlock(&result, w.sidecar.unlockGate())
+	w.finishPublication(&result)
 	return result, nil
 }
 
@@ -529,7 +533,21 @@ func (w *LiveWriter) prepublicationChecks(check func() error) error {
 	return w.verifyPair()
 }
 
-func (w *LiveWriter) applyCommitUnlock(result *LiveCommitResult, unlockErr error) {
+func (w *LiveWriter) finishPublication(result *LiveCommitResult) {
+	if result.Durability == CommitCommitted && result.Cause == nil {
+		_, confirmationErr := w.sidecar.completionRecord(w.mainIdentity, w.core, true)
+		// Keep the gate until the writer lease has been released.
+		w.closingHadPending = false
+		w.state = LiveWriterClosingWriter
+		closeResult := w.finishClose()
+		result.Cause = closeResult.Cause
+		if confirmationErr != nil {
+			result.Cause = combineErrors(confirmationErr, closeResult.Cause)
+		}
+		result.CoordinationCleanup = closeResult.CoordinationCleanup
+		return
+	}
+	unlockErr := w.sidecar.unlockGate()
 	if unlockErr == nil {
 		return
 	}

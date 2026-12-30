@@ -122,8 +122,10 @@ func (c *Core) BindEdit() (*WriterEdit, error) {
 // WriterEdit is one edit binding over the open draft (Rust
 // writer_core/edit.rs WriterEdit: DraftStore plus the committed base).
 type WriterEdit struct {
-	store *DraftStore
-	base  format.Meta
+	// Shared by all copies of the transaction handle.
+	lastFeed FeedEntry
+	store    *DraftStore
+	base     format.Meta
 }
 
 func newWriterEdit(store *DraftStore, base format.Meta) *WriterEdit {
@@ -349,6 +351,7 @@ func (e *WriterEdit) InsertFeed(name string) (FeedEntry, error) {
 // RenameCurrentFeed renames one current feed entry, refusing a name
 // that already exists (Rust WriterEdit::rename_current_feed).
 func (e *WriterEdit) RenameCurrentFeed(entry FeedEntry, newName string) (FeedEntry, error) {
+	e.lastFeed = FeedEntry{}
 	return e.store.renameCurrentFeed(entry, newName)
 }
 
@@ -356,6 +359,7 @@ func (e *WriterEdit) RenameCurrentFeed(entry FeedEntry, newName string) (FeedEnt
 // the new name was already proven available (Rust
 // WriterEdit::rename_current_feed_known_available).
 func (e *WriterEdit) RenameCurrentFeedKnownAvailable(entry FeedEntry, newName string) (FeedEntry, error) {
+	e.lastFeed = FeedEntry{}
 	return e.store.renameCurrentFeedKnownAvailable(entry, newName)
 }
 
@@ -363,6 +367,29 @@ func (e *WriterEdit) RenameCurrentFeedKnownAvailable(entry FeedEntry, newName st
 // bitmap (Rust WriterEdit::add_feed_to_membership).
 func (e *WriterEdit) AddFeedToMembership(base MembershipHandle, feed FeedEntry) (MembershipHandle, error) {
 	return e.store.addFeedToMembership(base, feed)
+}
+
+// CurrentOperand checks a single feed once per contiguous sequence of edits.
+func (e *WriterEdit) CurrentOperand(feed FeedEntry) (bool, error) {
+	if feed.Name != "" && e.lastFeed == feed {
+		return true, nil
+	}
+	current, found, err := e.LookupFeed(feed.Name)
+	if err != nil || !found || current != feed {
+		return false, err
+	}
+	e.lastFeed = feed
+	return true, nil
+}
+
+// ApplyFeedV4 uses a feed index directly in the transform.
+func (e *WriterEdit) ApplyFeedV4(from, to uint32, bit uint32, operation MembershipOperation, check func() error) (bool, error) {
+	return e.store.applyMembership4(key4(from), key4(to), operand{id: bit, feed: true}, operation, check)
+}
+
+// ApplyFeedV6 uses a feed index directly in the transform.
+func (e *WriterEdit) ApplyFeedV6(fromHi, fromLo, toHi, toLo uint64, bit uint32, operation MembershipOperation, check func() error) (bool, error) {
+	return e.store.applyMembership6(key6{Hi: fromHi, Lo: fromLo}, key6{Hi: toHi, Lo: toLo}, operand{id: bit, feed: true}, operation, check)
 }
 
 // ApplyMembershipV4 applies one membership operation over an inclusive
@@ -381,6 +408,7 @@ func (e *WriterEdit) ApplyMembershipV6(fromHi, fromLo, toHi, toLo uint64, member
 // every stored membership (Rust
 // WriterEdit::delete_current_feed_membership).
 func (e *WriterEdit) DeleteCurrentFeedMembership(feed FeedEntry, check func() error) error {
+	e.lastFeed = FeedEntry{}
 	return e.store.deleteCurrentFeedMembership(feed, check)
 }
 

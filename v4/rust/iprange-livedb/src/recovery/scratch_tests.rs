@@ -247,13 +247,14 @@ fn expected_name(attempt: [u8; 16], ordinal: &[u8; 8]) -> Vec<u8> {
 fn protected_scratch_records_the_profile_commitment() {
     let _guard = crate::publication::security::CreatorOnlyGuard::on();
     let directory = TempDirectory::new("protected-commitment");
-    let mut scratch =
-        Scratch::start_following(&directory.path, meta(), 4096, 2, 4, true).unwrap();
+    let mut scratch = Scratch::start_following(&directory.path, meta(), 4096, 2, 4, true).unwrap();
     let _slot = scratch.create().unwrap();
     let name = scratch_name(scratch.attempt_id, 0).unwrap();
-    let bytes = fs::read(directory
-        .path
-        .join(std::ffi::OsStr::from_bytes(name.bytes())))
+    let bytes = fs::read(
+        directory
+            .path
+            .join(std::ffi::OsStr::from_bytes(name.bytes())),
+    )
     .unwrap();
     assert_ne!(
         &bytes[80..112],

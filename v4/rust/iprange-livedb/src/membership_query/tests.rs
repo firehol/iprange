@@ -147,6 +147,18 @@ fn query_join_and_algebra_allocations_do_not_scale_with_range_count() {
         large_aggregate.1.scanned_range_count
     );
 
+    let (exclusive, work) = crate::work::measure(|| {
+        large_left_scope.aggregate_target(
+            FeedName::new("a").unwrap(),
+            &mut AggregateCount::default(),
+            &cancellation,
+        )
+    });
+    assert_eq!(exclusive.unwrap(), crate::Cardinality129::from_u64(512));
+    assert_eq!(work.input_source_passes, 1);
+    assert_eq!(work.membership_decodes, 2);
+    assert_eq!(work.membership_decode_cache_hits, 0);
+
     let (small_direct_work, small_direct_allocations) =
         direct_join(&small_left_scope, &small_direct_reader, &cancellation);
     let (large_direct_work, large_direct_allocations) =
@@ -408,8 +420,8 @@ fn create_membership(path: &Path, blocks: u32, names: [&str; 2], shifted: bool) 
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(path, transaction_budget(), &cancellation).unwrap();
     let first = (0..blocks)
@@ -431,6 +443,7 @@ fn create_membership(path: &Path, blocks: u32, names: [&str; 2], shifted: bool) 
         })
         .collect::<Vec<_>>();
     add_feed(&mut writer, names[0], &first, &cancellation);
+    writer = LiveWriter::open(path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, names[1], &second, &cancellation);
     writer.close().unwrap();
 }
@@ -445,8 +458,8 @@ fn create_uniform_membership(path: &Path, blocks: u32, name: &str, shift: u32) {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
     let ranges = (0..blocks)
         .map(|index| AddressRange {
@@ -482,8 +495,8 @@ fn create_direct(path: &Path, blocks: u32) {
         ValueTag::new(b"provider").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
     let ranges = (0..blocks)
         .flat_map(|index| {

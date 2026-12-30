@@ -212,9 +212,18 @@ mod tests {
         // device (wave 19 round 19.14 parity defect; the Go engine's
         // windowsDeviceName switches on the stem length the same
         // way).
-        assert!(!is_windows_device_name(&wide(".x.live")), "dot-leading live name");
-        assert!(!is_windows_device_name(&wide(".dot.live")), "dot-leading name");
-        assert!(!is_windows_device_name(&wide("plain.live")), "ordinary name");
+        assert!(
+            !is_windows_device_name(&wide(".x.live")),
+            "dot-leading live name"
+        );
+        assert!(
+            !is_windows_device_name(&wide(".dot.live")),
+            "dot-leading name"
+        );
+        assert!(
+            !is_windows_device_name(&wide("plain.live")),
+            "ordinary name"
+        );
         for name in ["CON", "con", "com1", "LPT9", "aux.txt", "PRN.x"] {
             assert!(is_windows_device_name(&wide(name)), "{name}");
         }

@@ -299,8 +299,7 @@ mod tests {
                     kind: 1,
                     bytes: identity_bytes(2),
                 },
-                basename_encoding:
-                    crate::publication::namespace::BASENAME_ENCODING_KIND,
+                basename_encoding: crate::publication::namespace::BASENAME_ENCODING_KIND,
                 basename: b"probe.v4.tmp".to_vec().into_boxed_slice(),
                 identity: Some(crate::validation::LocalFileIdentity {
                     kind: 1,

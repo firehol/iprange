@@ -203,8 +203,8 @@ fn exported_direct_workflow_round_trips_through_c_shapes() {
         ValueTag::new(b"asn").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 
     let budget = TransactionBudget {
@@ -365,8 +365,8 @@ fn reader_close_failure_keeps_the_c_handle_retryable() {
         ValueTag::new(b"asn").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 
     let mut reader = std::ptr::null_mut();
@@ -502,8 +502,8 @@ fn callbacks_cannot_reenter_the_same_writer() {
         ValueTag::new(b"asn").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let budget = TransactionBudget {
         abi_version: 1,

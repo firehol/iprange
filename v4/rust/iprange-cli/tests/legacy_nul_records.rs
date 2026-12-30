@@ -1589,13 +1589,15 @@ fn nul_truncation_matches_its_twin() {
         let argv: Vec<&OsStr> = owned.iter().map(|a| a.as_os_str()).collect();
         let b = run_bounded_in(&PathBuf::from(PROGRAM), dir.path(), &argv, b"");
         assert_eq!(
-            a.code, b.code,
+            a.code,
+            b.code,
             "{}: rc differs from its NUL-free twin {}",
             String::from_utf8_lossy(hidden),
             String::from_utf8_lossy(visible)
         );
         assert_eq!(
-            a.stdout, b.stdout,
+            a.stdout,
+            b.stdout,
             "{}: stdout differs from its NUL-free twin",
             String::from_utf8_lossy(hidden)
         );

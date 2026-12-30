@@ -61,9 +61,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 mod parity_support;
-use parity_support::{
-    mask_wallclock, raw, reference, run_bounded_in, Scratch, PROGRAM,
-};
+use parity_support::{mask_wallclock, raw, reference, run_bounded_in, Scratch, PROGRAM};
 
 /// One measured C contract: argv bytes, the expected exit code, stdout
 /// bytes, and stderr bytes (`<WALLCLOCK>` marks the timing line; the DNS
@@ -355,7 +353,6 @@ fn assert_dns_line_order(label: &str, stderr: &[u8]) {
     }
 }
 
-
 /// Cases whose reply count is fixed by the numeric short circuit inside
 /// `getaddrinfo(3)`: each `0x...` name answers exactly one address per family,
 /// so two names answer twice and every line count is pinned.
@@ -391,7 +388,6 @@ const DNS_HOST_DEPENDENT_ANSWERS: &[Case] = &[
     Case { label: "dns localhost v4 duplicate answers", argv: &[b"-v", b"lo4.txt"], rc: 0,
         stdout: b"127.0.0.1\n", stderr: b"iprange: Loading from lo4.txt\niprange: DNS resolution for hostname 'localhost' from line 1 of file lo4.txt.\niprange: Creating new DNS thread\niprange: DNS: waiting <N> DNS resolutions to finish...\niprange: DNS: 'localhost' = 127.0.0.1\niprange: DNS: 'localhost' = 127.0.0.1\niprange: NON-OPTIMIZED lo4.txt at line 2, entry 1, last was 127.0.0.1 (2130706433) - 127.0.0.1 (2130706433), new is 127.0.0.1 (2130706433) - 127.0.0.1 (2130706433)\niprange: DNS: made 1 DNS requests, failed 0, retries: 0, IPs got 2, threads used 1 of 5\niprange: Loaded non-optimized lo4.txt\niprange: Optimizing combined ipset\niprange: Printing combined ipset with 1 ranges, 1 unique IPs\n\n1 printed CIDRs, break down by prefix:\n\t- prefix /32 counts 1 entries\n\ntotals: 2 lines read, 1 distinct IP ranges found, 1 CIDR prefixes, 1 CIDRs printed, 1 unique IPs\n<WALLCLOCK>\n" }, // engine agrees: True
 ];
-
 
 /// A hostname that answers with N addresses is added N times, so for a file
 /// that holds nothing but hostnames the per-address debug lines, `IPs got`

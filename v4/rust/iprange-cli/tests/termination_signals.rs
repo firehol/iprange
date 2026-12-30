@@ -117,7 +117,6 @@ fn spawn_product_graceful_fatal_full_stderr() -> (Child, std::os::fd::OwnedFd) {
     (child, stderr_read)
 }
 
-
 fn spawn_product() -> Child {
     Command::new(env!("CARGO_BIN_EXE_iprange"))
         .arg("--jsonrpc")
@@ -270,7 +269,6 @@ fn graceful_fatal_full_stderr_exits_nonzero() {
     }
 }
 
-
 #[test]
 fn oversized_unterminated_frame_answers_and_exits() {
     // Role-round finding: an over-limit frame whose terminator never
@@ -292,10 +290,7 @@ fn oversized_unterminated_frame_answers_and_exits() {
         }
         let mut stdout = child.stdout.take().expect("stdout");
         let code = wait_nonzero(&mut child, Duration::from_secs(3));
-        assert_eq!(
-            code, 1,
-            "oversized unterminated: exit code {code}, want 1"
-        );
+        assert_eq!(code, 1, "oversized unterminated: exit code {code}, want 1");
         use std::io::Read;
         let mut text = String::new();
         stdout
@@ -304,10 +299,7 @@ fn oversized_unterminated_frame_answers_and_exits() {
         let mut lines = text.lines();
         let first = lines.next().expect("one -32001 response");
         // -32001 is a JSON number, never quoted.
-        assert!(
-            first.contains("-32001"),
-            "response is not -32001: {first}"
-        );
+        assert!(first.contains("-32001"), "response is not -32001: {first}");
         assert!(
             first.contains("\"id\":null"),
             "over-limit response must carry id null: {first}"
@@ -342,10 +334,7 @@ fn oversized_held_non_cr_frame_answers_and_exits() {
         }
         let mut stdout = child.stdout.take().expect("stdout");
         let code = wait_nonzero(&mut child, Duration::from_secs(3));
-        assert_eq!(
-            code, 1,
-            "held LIMIT+1 non-CR: exit code {code}, want 1"
-        );
+        assert_eq!(code, 1, "held LIMIT+1 non-CR: exit code {code}, want 1");
         use std::io::Read;
         let mut text = String::new();
         stdout
@@ -353,10 +342,7 @@ fn oversized_held_non_cr_frame_answers_and_exits() {
             .expect("read stdout after exit");
         let mut lines = text.lines();
         let first = lines.next().expect("one -32001 response");
-        assert!(
-            first.contains("-32001"),
-            "response is not -32001: {first}"
-        );
+        assert!(first.contains("-32001"), "response is not -32001: {first}");
         assert!(
             first.contains("\"id\":null"),
             "over-limit response must carry id null: {first}"
@@ -391,7 +377,9 @@ fn overflow_at_eof_exits_nonzero() {
             let mut written = 0usize;
             while written < body.len() {
                 let take = 65536usize.min(body.len() - written);
-                written += stdin.write(&body[written..written + take]).expect("write bytes");
+                written += stdin
+                    .write(&body[written..written + take])
+                    .expect("write bytes");
             }
             drop(stdin); // EOF
             let mut stdout = child.stdout.take().expect("stdout");
@@ -453,7 +441,10 @@ fn wedge_trial(sig: libc::c_int, frames: usize, close_stdin: bool) -> i32 {
         // product sees EOF on its stdin pipe.
     }
     let code = signal_and_wait(child, sig, Duration::from_secs(4));
-    assert_eq!(code, 1, "wedge frames={frames} close={close_stdin} signal {sig}: exit code {code}, want 1");
+    assert_eq!(
+        code, 1,
+        "wedge frames={frames} close={close_stdin} signal {sig}: exit code {code}, want 1"
+    );
     code
 }
 
@@ -528,7 +519,6 @@ fn drain_wedge_signal_forces_nonzero_exit() {
         }
     }
 }
-
 
 /// Kill a still-running product child (ignoring errors when it
 /// already exited) and remove the per-test work directory, so every

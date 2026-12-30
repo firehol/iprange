@@ -70,8 +70,8 @@ fn create(files: &TestPair) {
         ValueTag::new(b"asn").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 }
 
@@ -111,6 +111,11 @@ fn commit_result_and_live_resolution_report_exact_facts() {
     assert_ne!(committed.directory_identity.bytes, [0; 32]);
     assert_ne!(committed.main_identity.bytes, [0; 32]);
     assert!(committed.cleanup.is_empty());
+    assert!(matches!(
+        writer.begin_direct_transaction(&cancellation),
+        Err(Error::WrongState(_))
+    ));
+    let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
     assert!(matches!(
         resolve_commit(
             &files.main,
@@ -156,6 +161,7 @@ fn later_generations_do_not_invent_an_old_commit_outcome() {
     let cancellation = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let first = commit_one(&mut writer, 7);
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let _second = commit_one(&mut writer, 8);
     writer.close().unwrap();
 

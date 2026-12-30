@@ -11,7 +11,7 @@ use super::{
 };
 
 impl LiveWriter {
-    /// Publish all pending changes through the alternate metadata page.
+    /// Publish pending changes and close this writer on success. Reopen for the next update.
     pub fn commit(&mut self, cancellation: &CancellationToken) -> Result<CommitResult> {
         self.commit_with(cancellation)
     }
@@ -30,7 +30,7 @@ impl LiveWriter {
             return Ok(self.failed_result(attempt, CommitDurability::NotCommitted, cause));
         }
         let mut result = self.finish_commit_locked_with(attempt, cancellation);
-        self.apply_commit_unlock(&mut result, self.sidecar.unlock_gate());
+        self.finish_publication(&mut result);
         Ok(result)
     }
 
@@ -92,8 +92,22 @@ impl LiveWriter {
         }
     }
 
-    pub(super) fn apply_commit_unlock(&mut self, result: &mut CommitResult, unlock: Result<()>) {
-        if let Err(cause) = unlock {
+    pub(super) fn finish_publication(&mut self, result: &mut CommitResult) {
+        if result.durability == CommitDurability::Committed && result.cause.is_none() {
+            let confirmation = self
+                .core
+                .selected_header()
+                .and_then(|page| self.sidecar.confirm(self.main_identity, page));
+            // Publication already verified the pair and finalized the tail under this gate.
+            self.core.unmap();
+            self.state = State::ClosingWriter(false);
+            let close = self.finish_close();
+            result.cause = match confirmation {
+                Ok(()) => close.cause,
+                Err(error) => Some(combine_errors(error, close.cause.map_or(Ok(()), Err))),
+            };
+            result.coordination_cleanup = close.coordination_cleanup;
+        } else if let Err(cause) = self.sidecar.unlock_gate() {
             self.state = State::Unusable;
             result.cause = Some(match result.cause.take() {
                 Some(primary) => combine_errors(primary, Err(cause)),

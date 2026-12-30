@@ -419,3 +419,34 @@ fn committed_blob_pages_are_retired_without_being_overwritten() {
     assert!(store.retired.contains(&blob_root));
     assert_eq!(&store.pages[..committed.len()], committed.as_slice());
 }
+
+#[test]
+fn unchanged_refcount_preserves_committed_pages_and_checks_missing_ids() {
+    let mut store = MemoryStore::new();
+    let mut state = empty_state();
+    let id = intern(
+        &mut store,
+        &mut state,
+        &Pattern {
+            word_count: 1,
+            salt: 17,
+        },
+    )
+    .unwrap()
+    .id;
+    apply_delta(&mut store, &mut state, Delta { id, change: 1 }).unwrap();
+    store.txn += 1;
+    let pages = store.pages.clone();
+    apply_delta(&mut store, &mut state, Delta { id, change: 0 }).unwrap();
+    assert_eq!(store.pages, pages);
+    assert!(store.retired.is_empty());
+    assert!(apply_delta(
+        &mut store,
+        &mut state,
+        Delta {
+            id: id + 1,
+            change: 0
+        }
+    )
+    .is_err());
+}

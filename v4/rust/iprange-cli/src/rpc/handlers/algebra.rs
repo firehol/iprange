@@ -15,16 +15,16 @@ use iprange_livedb::publication::{
     CleanupArtifacts, CleanupState, PrivateOutputAttempt, PublicationStatus,
 };
 use iprange_livedb::{
-    CancellationToken, CommitResult, Error, FinishedHistoryProjection,
-    FeedCardinality, FeedName, FeedOverlap, FeedPair, FeedSelection, HistoryProjectionReport,
-    HistoryProjectionSource, HistoryWindow, HistoryWindowReport, ImmutableReader, LiveReader,
-    LiveWriter, MembershipAggregateSink, MembershipAggregationMode,
-    MembershipAggregationReport, MembershipAlgebra, MembershipAlgebraBudget, MembershipCrossCell,
-    MembershipJoinReport, MembershipJoinSink, MembershipQueryBudget, MembershipScope,
-    PreparedHistoryProjection, UncoveredFeed, UncoveredSide,
     AlgebraComparisonReport, AlgebraCountReport, AlgebraOutputBudget, AlgebraOutputMode,
-    AlgebraPreparationFailure, AlgebraSetOperation, AlgebraSetReport, DirectJoinBudget,
-    DirectJoinCell, DirectJoinReport, DirectJoinSink, DirectJoinSource,
+    AlgebraPreparationFailure, AlgebraSetOperation, AlgebraSetReport, CancellationToken,
+    CommitResult, DirectJoinBudget, DirectJoinCell, DirectJoinReport, DirectJoinSink,
+    DirectJoinSource, Error, FeedCardinality, FeedName, FeedOverlap, FeedPair, FeedSelection,
+    FinishedHistoryProjection, HistoryProjectionReport, HistoryProjectionSource, HistoryWindow,
+    HistoryWindowReport, ImmutableReader, LiveReader, LiveWriter, MembershipAggregateSink,
+    MembershipAggregationMode, MembershipAggregationReport, MembershipAlgebra,
+    MembershipAlgebraBudget, MembershipCrossCell, MembershipJoinReport, MembershipJoinSink,
+    MembershipQueryBudget, MembershipScope, PreparedHistoryProjection, UncoveredFeed,
+    UncoveredSide,
 };
 use std::fmt::Write as _;
 
@@ -41,7 +41,10 @@ use super::reader::{
     preflight_response, widest_close_fact, widest_identity, WIDEST_129, WIDEST_U64,
 };
 use super::snapshot;
-use super::workflow::{close_writer, finish_publisher, finish_writer_error, logical_change, publish_changed, publish_no_change, workflow_failure, CommitDraft};
+use super::workflow::{
+    close_writer, finish_publisher, finish_writer_error, logical_change, publish_changed,
+    publish_no_change, workflow_failure, CommitDraft,
+};
 use crate::io::export_writer::{
     push_json_string, write_csv_field, ExportBudget, ExportFacts, ExportWriter,
 };
@@ -109,7 +112,13 @@ pub fn validate_query_cardinalities(params: &Value) -> Result<(), String> {
 pub fn validate_query_overlaps(params: &Value) -> Result<(), String> {
     let object = reader::exact_object(
         params,
-        &["source", "selection", "membership_query_budget", "mode", "output"],
+        &[
+            "source",
+            "selection",
+            "membership_query_budget",
+            "mode",
+            "output",
+        ],
     )?;
     validate_source(&object["source"])?;
     validate_selection(&object["selection"])?;
@@ -299,10 +308,7 @@ fn validate_addresses(value: &Value) -> Result<(), String> {
 }
 
 fn validate_join_side(value: &Value) -> Result<(), String> {
-    let object = reader::exact_object(
-        value,
-        &["source", "selection", "membership_query_budget"],
-    )?;
+    let object = reader::exact_object(value, &["source", "selection", "membership_query_budget"])?;
     validate_source(&object["source"])?;
     validate_selection(&object["selection"])?;
     validate_membership_query_budget(&object["membership_query_budget"])
@@ -340,7 +346,11 @@ fn validate_overlaps_mode(value: &Value) -> Result<(), String> {
                 if left == right {
                     return Err("pair left and right feeds must differ".into());
                 }
-                let entry = if left < right { (left, right) } else { (right, left) };
+                let entry = if left < right {
+                    (left, right)
+                } else {
+                    (right, left)
+                };
                 if !normalized.insert(entry) {
                     return Err("unordered pairs must be unique".into());
                 }
@@ -522,7 +532,10 @@ pub fn query_overlaps(state: &mut SessionState, params: Value) -> Result<Value, 
     }
 }
 
-pub fn query_matching_feeds(state: &mut SessionState, params: Value) -> Result<Value, HandlerError> {
+pub fn query_matching_feeds(
+    state: &mut SessionState,
+    params: Value,
+) -> Result<Value, HandlerError> {
     let object = params
         .as_object()
         .ok_or_else(|| HandlerError::invalid_params("params must be an object"))?;
@@ -623,8 +636,8 @@ pub fn join_direct(state: &mut SessionState, params: Value) -> Result<Value, Han
     let object = params
         .as_object()
         .ok_or_else(|| HandlerError::invalid_params("params must be an object"))?;
-    let membership = reader::member_object(object, "membership")
-        .map_err(HandlerError::invalid_params)?;
+    let membership =
+        reader::member_object(object, "membership").map_err(HandlerError::invalid_params)?;
     let selection = decode_selection(&membership["selection"])?;
     let budget = decode_membership_budget(&membership["membership_query_budget"])?;
     let (membership_path, membership_mode) = source_parts(membership, "source")?;
@@ -698,10 +711,8 @@ pub fn join_membership(state: &mut SessionState, params: Value) -> Result<Value,
     let object = params
         .as_object()
         .ok_or_else(|| HandlerError::invalid_params("params must be an object"))?;
-    let left = reader::member_object(object, "left")
-        .map_err(HandlerError::invalid_params)?;
-    let right = reader::member_object(object, "right")
-        .map_err(HandlerError::invalid_params)?;
+    let left = reader::member_object(object, "left").map_err(HandlerError::invalid_params)?;
+    let right = reader::member_object(object, "right").map_err(HandlerError::invalid_params)?;
     let left_selection = decode_selection(&left["selection"])?;
     let right_selection = decode_selection(&right["selection"])?;
     let left_budget = decode_membership_budget(&left["membership_query_budget"])?;
@@ -842,8 +853,8 @@ pub fn algebra_publish(state: &mut SessionState, params: Value) -> Result<Value,
             .as_str()
             .ok_or_else(|| HandlerError::invalid_params("destination must be a string"))?;
         require_publication_parent(Path::new(destination))?;
-        let value_tag = lifecycle::value_tag(&object["value_tag"])
-            .map_err(HandlerError::invalid_params)?;
+        let value_tag =
+            lifecycle::value_tag(&object["value_tag"]).map_err(HandlerError::invalid_params)?;
         let metadata = match lifecycle::metadata_value(&object["metadata"])? {
             lifecycle::MetadataValue::Keep => None,
             lifecycle::MetadataValue::Clear => None,
@@ -913,8 +924,8 @@ pub fn history_project(state: &mut SessionState, params: Value) -> Result<Value,
         .ok_or_else(|| HandlerError::invalid_params("path must be a string"))?;
     require_existing_database(Path::new(path))?;
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
     let (source_path, source_mode) = source_parts(object, "last_seen")?;
     let windows = decode_windows(&object["windows"])?;
     // The complete report grows linearly with the window count; refuse
@@ -970,10 +981,7 @@ fn with_source_close(
         Err(mut error) => {
             let mut details = error.details.take().unwrap_or_else(|| json!({}));
             if let Some(members) = details.as_object_mut() {
-                members.insert(
-                    "source_closes".into(),
-                    Value::Array(vec![close.clone()]),
-                );
+                members.insert("source_closes".into(), Value::Array(vec![close.clone()]));
             }
             error.details = Some(details);
             Err(error)
@@ -1026,7 +1034,10 @@ fn collect_projection_facts(
             if let Ok(projection) = outcome {
                 let report = history_projection_report(projection.report());
                 drop(projection);
-                return ProjectionFacts::ReaderCloseFailed { report, close_error };
+                return ProjectionFacts::ReaderCloseFailed {
+                    report,
+                    close_error,
+                };
             }
             // The projection and the reader close both failed: keep the
             // projection error primary and merge the factual close
@@ -1059,9 +1070,10 @@ fn collect_projection_facts(
         Ok(projection) => {
             let report = history_projection_report(projection.report());
             match projection {
-                FinishedHistoryProjection::NoChange(_) => {
-                    ProjectionFacts::NoChange { report, source_close }
-                }
+                FinishedHistoryProjection::NoChange(_) => ProjectionFacts::NoChange {
+                    report,
+                    source_close,
+                },
                 FinishedHistoryProjection::Changed(prepared) => {
                     match publish_changed(prepared, metadata) {
                         Ok((metadata_logical_change, commit)) => ProjectionFacts::Changed {
@@ -1138,7 +1150,10 @@ fn finish_projection_facts(
             };
             with_source_close(outcome, source_close.as_ref())
         }
-        ProjectionFacts::ReaderCloseFailed { report, close_error } => {
+        ProjectionFacts::ReaderCloseFailed {
+            report,
+            close_error,
+        } => {
             let close = close_writer(writer).ok();
             let mut details = json!({"report": report});
             if let Some(close) = close {
@@ -1148,8 +1163,6 @@ fn finish_projection_facts(
         }
     }
 }
-
-
 
 impl CommitDraft for PreparedHistoryProjection<'_> {
     fn set_metadata(&mut self, input: &[u8]) -> iprange_livedb::Result<bool> {
@@ -1327,7 +1340,10 @@ fn widest_commit_cleanup_artifact() -> Value {
     })
 }
 
-fn preflight_history_result(state: &SessionState, windows: &[HistoryWindow]) -> Result<(), HandlerError> {
+fn preflight_history_result(
+    state: &SessionState,
+    windows: &[HistoryWindow],
+) -> Result<(), HandlerError> {
     let widest_windows = windows
         .iter()
         .map(|window| {
@@ -1460,7 +1476,6 @@ fn history_window_report(report: &HistoryWindowReport) -> Value {
         "removed_addresses": report.removed_addresses.to_string(),
     })
 }
-
 
 fn output_facts(facts: &ExportFacts) -> Value {
     json!({
@@ -1623,7 +1638,10 @@ struct MembershipJoinSinkImpl<'a> {
 }
 
 impl MembershipJoinSink for MembershipJoinSinkImpl<'_> {
-    fn membership_cross_cells(&mut self, batch: &[MembershipCrossCell]) -> iprange_livedb::Result<()> {
+    fn membership_cross_cells(
+        &mut self,
+        batch: &[MembershipCrossCell],
+    ) -> iprange_livedb::Result<()> {
         self.line.clear();
         for cell in batch {
             if self.jsonl {
@@ -1898,8 +1916,12 @@ fn decode_windows(value: &Value) -> Result<Vec<HistoryWindow>, HandlerError> {
     let mut decoded = Vec::with_capacity(windows.len());
     for window in windows {
         let object = window.as_object().expect("validator checked window");
-        let feed = FeedName::new(object["feed"].as_str().expect("validator checked window feed"))
-            .map_err(|_| HandlerError::invalid_params("window feed is invalid"))?;
+        let feed = FeedName::new(
+            object["feed"]
+                .as_str()
+                .expect("validator checked window feed"),
+        )
+        .map_err(|_| HandlerError::invalid_params("window feed is invalid"))?;
         let cutoff = object["cutoff"]
             .as_u64()
             .and_then(|value| u32::try_from(value).ok())
@@ -1937,7 +1959,9 @@ fn resolve_algebra_scopes<'a>(
     let sources = sources.as_array().expect("validator checked sources");
     let mut scopes = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
-        let object = source.as_object().expect("validator checked algebra source");
+        let object = source
+            .as_object()
+            .expect("validator checked algebra source");
         let budget = decode_membership_budget(&object["membership_query_budget"])?;
         let query = sdk(readers[index].membership_query())?;
         scopes.push(sdk(query.all_feeds(budget, &state.token()))?);
@@ -1950,9 +1974,11 @@ fn open_sources(sources: &Value, state: &SessionState) -> Result<Vec<ReaderValue
     let mut readers = Vec::with_capacity(sources.len());
     for source in sources {
         let opened = (|| -> Result<ReaderValue, HandlerError> {
-            let object = source.as_object().expect("validator checked algebra source");
-            let source_member = reader::member_object(object, "source")
-                .map_err(HandlerError::invalid_params)?;
+            let object = source
+                .as_object()
+                .expect("validator checked algebra source");
+            let source_member =
+                reader::member_object(object, "source").map_err(HandlerError::invalid_params)?;
             let (path, mode) = source_parts_object(source_member, "source")?;
             open_temporary(&path, &mode, state)
         })();
@@ -1970,8 +1996,7 @@ fn source_parts(
     object: &serde_json::Map<String, Value>,
     member: &str,
 ) -> Result<(String, String), HandlerError> {
-    let source = reader::member_object(object, member)
-        .map_err(HandlerError::invalid_params)?;
+    let source = reader::member_object(object, member).map_err(HandlerError::invalid_params)?;
     source_parts_object(source, member)
 }
 
@@ -1990,7 +2015,11 @@ fn source_parts_object(
     Ok((path, mode))
 }
 
-fn open_temporary(path: &str, mode: &str, state: &SessionState) -> Result<ReaderValue, HandlerError> {
+fn open_temporary(
+    path: &str,
+    mode: &str,
+    state: &SessionState,
+) -> Result<ReaderValue, HandlerError> {
     match Path::new(path).try_exists() {
         Ok(true) => {}
         Ok(false) => {
@@ -2236,8 +2265,8 @@ mod tests {
             ValueTag::new(b"membership").unwrap(),
             1,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         let token = CancellationToken::new();
         let budget = iprange_livedb::TransactionBudget {

@@ -467,11 +467,9 @@ impl Session {
                     // and a one-shot check would silently return
                     // exit-zero (third role-round parity finding;
                     // mirrors the Go 25 ms sigRecorded grace).
-                    let grace = std::time::Instant::now()
-                        + std::time::Duration::from_millis(25);
+                    let grace = std::time::Instant::now() + std::time::Duration::from_millis(25);
                     loop {
-                        let termination =
-                            self.control.lock().unwrap().termination_signal;
+                        let termination = self.control.lock().unwrap().termination_signal;
                         if let Some(signal) = termination {
                             return Err(io::Error::new(
                                 io::ErrorKind::Interrupted,
@@ -614,10 +612,9 @@ impl Session {
         }
         let close_failed = self.close_registered_resources();
         match (worker_failed, close_failed) {
-            (Some(first), Some(second)) => Err(io::Error::new(
-                first.kind(),
-                format!("{first}; {second}"),
-            )),
+            (Some(first), Some(second)) => {
+                Err(io::Error::new(first.kind(), format!("{first}; {second}")))
+            }
             (Some(err), None) | (None, Some(err)) => Err(err),
             (None, None) => Ok(()),
         }
@@ -780,8 +777,7 @@ fn worker_loop<W: Write + Send + 'static>(
             // shutdown cannot begin because the events channel stays
             // full (transport wedged), the deadline force-exits so a
             // fatal transport failure is never silently ignored.
-            let deadline = std::time::Instant::now()
-                + std::time::Duration::from_millis(500);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
             loop {
                 if control.lock().unwrap().shutting_down {
                     break;
@@ -839,10 +835,7 @@ fn worker_loop<W: Write + Send + 'static>(
 /// would then block the session loop forever ahead of shutdown
 /// (wave-19.19 integration review). Only error-path replies use this
 /// helper, never normal worker responses.
-fn write_response_bounded(
-    reply_tx: &SyncSender<ReplyWrite>,
-    text: &str,
-) -> io::Result<()> {
+fn write_response_bounded(reply_tx: &SyncSender<ReplyWrite>, text: &str) -> io::Result<()> {
     // Hand the reply to the dedicated writer, bounded by the grace:
     // a wedged writer stalls on the current or the single buffered
     // reply, so a full channel means the reply is undeliverable
@@ -946,7 +939,10 @@ fn handle_frame(
         // answers immediately as one array and never occupies queue
         // capacity; only batches with at least one admitted element
         // are queued.
-        if !entries.iter().any(|entry| matches!(entry, WorkEntry::Execute(_))) {
+        if !entries
+            .iter()
+            .any(|entry| matches!(entry, WorkEntry::Execute(_)))
+        {
             let responses: Vec<Value> = entries
                 .iter()
                 .filter_map(|entry| entry_response(&session.state, &session.control, entry))
@@ -961,10 +957,7 @@ fn handle_frame(
             .work_tx
             .as_ref()
             .unwrap()
-            .send(WorkUnit {
-                entries,
-                batch,
-            })
+            .send(WorkUnit { entries, batch })
             .map_err(worker_gone)?;
     } else {
         // A single request keeps the standalone frame; a busy
@@ -987,10 +980,7 @@ fn handle_frame(
                     .work_tx
                     .as_ref()
                     .unwrap()
-                    .send(WorkUnit {
-                        entries,
-                        batch,
-                    })
+                    .send(WorkUnit { entries, batch })
                     .map_err(worker_gone)?;
             }
         }
@@ -1417,8 +1407,8 @@ mod signals {
                     // or joining a worker blocked on a full stdout
                     // pipe), so the force-exit must not depend on the
                     // delivery blocking (second role-round finding).
-                    let deadline = std::time::Instant::now()
-                        + std::time::Duration::from_millis(1000);
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_millis(1000);
                     let mut pending = err;
                     loop {
                         match watcher_events.try_send(SessionEvent::Fatal(pending)) {
@@ -1442,7 +1432,8 @@ mod signals {
                     // uncooperative states and cannot be disarmed by a
                     // successful delivery.
                     std::thread::sleep(
-                        deadline.saturating_duration_since(std::time::Instant::now()));
+                        deadline.saturating_duration_since(std::time::Instant::now()),
+                    );
                     // The diagnostic write is best-effort: a full
                     // stderr pipe must never block the forced exit
                     // (external review finding).  A detached thread
@@ -1457,9 +1448,7 @@ mod signals {
                     let _ = std::thread::Builder::new()
                         .name("iprange-signal-diag".into())
                         .spawn(move || {
-                            eprintln!(
-                                "iprange: terminated by signal {signal}: forcing exit"
-                            );
+                            eprintln!("iprange: terminated by signal {signal}: forcing exit");
                         });
                     std::thread::sleep(std::time::Duration::from_millis(50));
                     std::process::exit(1);
@@ -1772,7 +1761,10 @@ mod tests {
         };
         session.apply_cancel(&cancel);
         let control = session.control.lock().unwrap();
-        assert!(control.cancelled.contains(&key), "missing cancel key {key:?}");
+        assert!(
+            control.cancelled.contains(&key),
+            "missing cancel key {key:?}"
+        );
     }
 
     #[test]
@@ -1797,7 +1789,12 @@ mod tests {
         // Read loop admitted the request (pending) and a cancel arrived
         // before the worker picked it up: the response is omitted.
         let mut session = Session::new();
-        session.control.lock().unwrap().pending.insert("s:a".to_owned());
+        session
+            .control
+            .lock()
+            .unwrap()
+            .pending
+            .insert("s:a".to_owned());
         session.apply_cancel(&cancel_request("a"));
         let response = entry_response(
             &session.state,
@@ -1813,7 +1810,12 @@ mod tests {
         // state; a cancel for the same id afterwards is ignored, so a
         // freshly admitted reuse of the id cannot be dropped.
         let mut session = Session::new();
-        session.control.lock().unwrap().pending.insert("s:a".to_owned());
+        session
+            .control
+            .lock()
+            .unwrap()
+            .pending
+            .insert("s:a".to_owned());
         session.apply_cancel(&cancel_request("a"));
         {
             let mut c = session.control.lock().unwrap();
@@ -1831,7 +1833,12 @@ mod tests {
         // missing members, and non-object params never cancel (and a
         // notification produces no response).
         let mut session = Session::new();
-        session.control.lock().unwrap().pending.insert("s:a".to_owned());
+        session
+            .control
+            .lock()
+            .unwrap()
+            .pending
+            .insert("s:a".to_owned());
         for bad in [
             json!({"request_id": "a", "extra": 1}),
             json!({"request_id": 1.5}),
@@ -1919,10 +1926,7 @@ mod tests {
         );
         let payload: Value = serde_json::from_str(line).unwrap();
         assert_eq!(payload["id"], Value::Null);
-        assert_eq!(
-            payload["error"]["code"],
-            json!(schema::STD_INVALID_REQUEST)
-        );
+        assert_eq!(payload["error"]["code"], json!(schema::STD_INVALID_REQUEST));
         let message = payload["error"]["message"].as_str().unwrap();
         assert!(message.contains("unknown request member"));
         assert!(
@@ -2148,8 +2152,7 @@ mod tests {
                 "params": {},
             });
             let reply_tx = test_reply_sink(&writer);
-            handle_frame(&mut session, serde_json::to_vec(&frame).unwrap(), &reply_tx)
-                .unwrap();
+            handle_frame(&mut session, serde_json::to_vec(&frame).unwrap(), &reply_tx).unwrap();
         }
         assert_eq!(
             session.in_flight.load(Ordering::Relaxed),
@@ -2270,7 +2273,10 @@ mod tests {
         // siblings still get normal busy/execute admission.
         let huge = "I".repeat(super::super::framing::RESPONSE_OBJECT_LIMIT + 100);
         let in_flight = AtomicUsize::new(QUEUED_LIMIT);
-        let entries = admit_frame(vec![request(&huge, Some(0)), request("b", Some(1))], &in_flight);
+        let entries = admit_frame(
+            vec![request(&huge, Some(0)), request("b", Some(1))],
+            &in_flight,
+        );
         assert!(matches!(entries[0], WorkEntry::Unanswerable(_)));
         assert!(matches!(entries[1], WorkEntry::Busy(_)));
         assert_eq!(in_flight.load(Ordering::Relaxed), QUEUED_LIMIT);
@@ -2301,7 +2307,10 @@ mod tests {
             mark_pending(&control, entry);
         }
         let c = control.lock().unwrap();
-        assert!(!c.pending.contains(&huge_key), "unanswerable id must not be cancellable");
+        assert!(
+            !c.pending.contains(&huge_key),
+            "unanswerable id must not be cancellable"
+        );
         assert!(c.pending.contains("s:a"));
     }
 
@@ -2444,7 +2453,14 @@ mod tests {
         }
         drop(work_tx);
 
-        worker_loop(state, control, writer, in_flight.clone(), work_rx, events_tx);
+        worker_loop(
+            state,
+            control,
+            writer,
+            in_flight.clone(),
+            work_rx,
+            events_tx,
+        );
 
         let text = String::from_utf8(output.lock().unwrap().clone()).unwrap();
         for id in ["a", "b", "c"] {
@@ -2466,9 +2482,8 @@ mod tests {
         // cancelled token: SDK long work (a live reader open) aborts
         // with the factual cancellation outcome instead of being
         // skipped or running uncancelled.
-        let fixture = crate::rpc::handlers::reader::test_support::create_direct_v6(
-            "eof-queued-cancel",
-        );
+        let fixture =
+            crate::rpc::handlers::reader::test_support::create_direct_v6("eof-queued-cancel");
         let (work_tx, work_rx) = std::sync::mpsc::channel::<WorkUnit>();
         let state = Arc::new(Mutex::new(SessionState::default()));
         let control = state.lock().unwrap().control.clone();
@@ -2493,7 +2508,14 @@ mod tests {
             .unwrap();
         drop(work_tx);
 
-        worker_loop(state, control, writer, in_flight.clone(), work_rx, events_tx);
+        worker_loop(
+            state,
+            control,
+            writer,
+            in_flight.clone(),
+            work_rx,
+            events_tx,
+        );
 
         let text = String::from_utf8(output.lock().unwrap().clone()).unwrap();
         let payload: Value = serde_json::from_str(text.trim()).unwrap();
@@ -2524,7 +2546,14 @@ mod tests {
             .unwrap();
         drop(work_tx);
 
-        worker_loop(state, control, writer, in_flight.clone(), work_rx, events_tx);
+        worker_loop(
+            state,
+            control,
+            writer,
+            in_flight.clone(),
+            work_rx,
+            events_tx,
+        );
 
         match events_rx.recv().unwrap() {
             SessionEvent::Fatal(err) => assert_eq!(err.kind(), io::ErrorKind::BrokenPipe),
@@ -2699,9 +2728,8 @@ mod tests {
         // reader (spec Shutdown). The strongest evidence is the sidecar
         // slot itself: slot 0 lives at page 0 + slot 0 (offset 0x1000,
         // 16 bytes) and a cleared slot is all zero.
-        let fixture = crate::rpc::handlers::reader::test_support::create_direct_v6(
-            "eof-closes-readers",
-        );
+        let fixture =
+            crate::rpc::handlers::reader::test_support::create_direct_v6("eof-closes-readers");
         let frame = format!(
             "{{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"method\":\"iprange.v1.reader.open\",\"params\":{}}}\n",
             crate::rpc::handlers::reader::test_support::live_source(&fixture.path)
@@ -2785,9 +2813,7 @@ mod tests {
             });
             match done_rx.recv_timeout(std::time::Duration::from_secs(5)) {
                 Ok(()) => {}
-                Err(_) => panic!(
-                    "cancel/shutdown blocked behind the active handler's state lock"
-                ),
+                Err(_) => panic!("cancel/shutdown blocked behind the active handler's state lock"),
             }
         });
         assert!(
@@ -2802,9 +2828,8 @@ mod tests {
         // Worker-side factual outcome: a unit that was admitted before
         // EOF executes under the already-cancelled token and reports
         // the factual cancellation instead of running uncancelled.
-        let fixture = crate::rpc::handlers::reader::test_support::create_direct_v6(
-            "active-cancel-eof",
-        );
+        let fixture =
+            crate::rpc::handlers::reader::test_support::create_direct_v6("active-cancel-eof");
         let (work_tx, work_rx) = std::sync::mpsc::channel::<WorkUnit>();
         let output: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
         let writer = Arc::new(Mutex::new(FrameWriter::new(SharedVec(output.clone()))));
@@ -2865,16 +2890,21 @@ mod tests {
             assert!(c.pending.contains("s:a"), "earlier sibling must be pending");
             assert!(c.cancelled.contains("s:a"), "sibling cancel must apply");
             assert!(c.pending.contains("s:b"), "later sibling must stay pending");
-            assert!(!c.cancelled.contains("s:b"), "later sibling must not be cancelled");
+            assert!(
+                !c.cancelled.contains("s:b"),
+                "later sibling must not be cancelled"
+            );
         }
         let work = session.work_rx.take().unwrap().recv().unwrap();
-        assert_eq!(session.in_flight.load(Ordering::Relaxed), 2, "both executes occupy queue capacity");
+        assert_eq!(
+            session.in_flight.load(Ordering::Relaxed),
+            2,
+            "both executes occupy queue capacity"
+        );
         let responses: Vec<Value> = work
             .entries
             .iter()
-            .filter_map(|entry| {
-                entry_response(&session.state, &session.control, entry)
-            })
+            .filter_map(|entry| entry_response(&session.state, &session.control, entry))
             .collect();
         assert_eq!(ids(&Value::Array(responses.clone())), ["b"]);
     }
@@ -2903,9 +2933,7 @@ mod tests {
         let responses: Vec<Value> = work
             .entries
             .iter()
-            .filter_map(|entry| {
-                entry_response(&session.state, &session.control, entry)
-            })
+            .filter_map(|entry| entry_response(&session.state, &session.control, entry))
             .collect();
         assert_eq!(ids(&Value::Array(responses.clone())), ["a"]);
     }
@@ -2931,7 +2959,11 @@ mod tests {
         let mut lines = text.lines();
         let payload: Value = serde_json::from_str(lines.next().expect("batch response")).unwrap();
         let members = payload.as_array().expect("batch answers one array");
-        assert_eq!(members.len(), 1, "cancelled sibling must be omitted: {text}");
+        assert_eq!(
+            members.len(),
+            1,
+            "cancelled sibling must be omitted: {text}"
+        );
         assert_eq!(members[0]["id"], json!("b"));
         assert!(members[0].get("result").is_some());
         assert!(lines.next().is_none(), "no extra output: {text}");
@@ -3080,9 +3112,8 @@ mod tests {
         // marks the queued key cancelled (its member is omitted) and
         // leaves the active member's fresh token untouched, so the
         // active member answers its normal success.
-        let fixture = crate::rpc::handlers::reader::test_support::create_direct_v6(
-            "cancel-queued-sibling",
-        );
+        let fixture =
+            crate::rpc::handlers::reader::test_support::create_direct_v6("cancel-queued-sibling");
         let session = Session::new();
         let (release_tx, holder) = hold_state_lock(session.state.clone());
 
@@ -3146,9 +3177,8 @@ mod tests {
         // the running member a cancels only a's fresh token, so a
         // answers the factual cancelled outcome and b still completes
         // with success in the same array.
-        let fixture = crate::rpc::handlers::reader::test_support::create_direct_v6(
-            "cancel-active-sibling",
-        );
+        let fixture =
+            crate::rpc::handlers::reader::test_support::create_direct_v6("cancel-active-sibling");
         let session = Session::new();
         let (release_tx, holder) = hold_state_lock(session.state.clone());
 
@@ -3210,9 +3240,8 @@ mod tests {
         // ignored while a batch member runs: the running member keeps
         // its fresh token, every member answers completely, and the
         // stream keeps serving.
-        let fixture = crate::rpc::handlers::reader::test_support::create_direct_v6(
-            "cancel-unknown-terminal",
-        );
+        let fixture =
+            crate::rpc::handlers::reader::test_support::create_direct_v6("cancel-unknown-terminal");
         let session = Session::new();
 
         let done = json!({
@@ -3304,7 +3333,10 @@ mod tests {
             json!(schema::TRANSPORT_FRAME_TOO_LARGE)
         );
         assert_eq!(payload["error"]["message"], json!("frame over input limit"));
-        assert!(lines.next().is_none(), "sentinel must be unanswered: {text}");
+        assert!(
+            lines.next().is_none(),
+            "sentinel must be unanswered: {text}"
+        );
         assert!(
             !text.contains("sentinel"),
             "bytes after the oversized frame must never be parsed: {text}"
@@ -3440,9 +3472,12 @@ mod tests {
             json!(schema::TRANSPORT_FRAME_TOO_LARGE)
         );
         assert_eq!(payload["error"]["message"], json!("frame over input limit"));
-        let drained: Value =
-            serde_json::from_str(lines.next().expect("admitted unit must answer before close"))
-                .unwrap();
+        let drained: Value = serde_json::from_str(
+            lines
+                .next()
+                .expect("admitted unit must answer before close"),
+        )
+        .unwrap();
         assert_eq!(drained["id"], json!("admitted"));
         assert!(
             drained.get("result").is_some(),
@@ -3478,9 +3513,9 @@ mod tests {
                 let _ = done_tx.send(session.run(reader, FailingWriter));
             });
             match done_rx.recv_timeout(std::time::Duration::from_secs(3)) {
-                Ok(Ok(())) => panic!(
-                    "iteration {iteration}: broken stdout must fail run(), not succeed"
-                ),
+                Ok(Ok(())) => {
+                    panic!("iteration {iteration}: broken stdout must fail run(), not succeed")
+                }
                 Ok(Err(_)) => {}
                 Err(_) => panic!(
                     "iteration {iteration}: run() hung after stdout failed with pipelined input"

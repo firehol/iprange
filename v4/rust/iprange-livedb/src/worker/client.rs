@@ -270,8 +270,12 @@ fn spawn_owned_null_stdio() -> std::io::Result<std::fs::File> {
     let path = std::ffi::CString::new("/dev/null")
         .map_err(|_| std::io::Error::other("worker spawn: null path has an embedded NUL"))?;
     let fd = loop {
-        let opened =
-            unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC) };
+        let opened = unsafe {
+            libc::open(
+                path.as_ptr(),
+                libc::O_RDWR | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
         if opened >= 0 {
             break opened;
         }
@@ -329,17 +333,11 @@ fn device_identity(rdev: libc::dev_t) -> (u32, u32) {
     }
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        (
-            ((rdev >> 24) & 0xff) as u32,
-            (rdev & 0xff_ffff) as u32,
-        )
+        (((rdev >> 24) & 0xff) as u32, (rdev & 0xff_ffff) as u32)
     }
     #[cfg(target_os = "freebsd")]
     {
-        (
-            ((rdev >> 24) & 0xff) as u32,
-            (rdev & 0xff_ffff) as u32,
-        )
+        (((rdev >> 24) & 0xff) as u32, (rdev & 0xff_ffff) as u32)
     }
     #[cfg(not(any(
         target_os = "linux",

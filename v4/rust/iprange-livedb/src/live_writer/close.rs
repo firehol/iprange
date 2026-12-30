@@ -46,7 +46,7 @@ impl LiveWriter {
         verify_pair(&self.main_path, self.main_identity, &self.sidecar)
     }
 
-    fn finish_close(&mut self) -> CloseResult {
+    pub(super) fn finish_close(&mut self) -> CloseResult {
         let had_pending = match self.state {
             State::ClosingWriter(had_pending)
             | State::ClosingGate(had_pending)

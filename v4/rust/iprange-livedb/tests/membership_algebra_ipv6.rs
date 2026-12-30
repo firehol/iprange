@@ -65,8 +65,8 @@ fn global_algebra_counts_and_publishes_the_full_ipv6_space_exactly() {
             ValueTag::new(b"feeds").unwrap(),
             1,
             &cancellation,
-                true,
-            )
+            true,
+        )
         .unwrap();
     }
     let mut left_writer =
@@ -76,6 +76,7 @@ fn global_algebra_counts_and_publishes_the_full_ipv6_space_exactly() {
     let mut right_writer =
         LiveWriter::open(&right_path, transaction_budget(), &cancellation).unwrap();
     add_full(&mut right_writer, "x", &cancellation);
+    right_writer = LiveWriter::open(&right_path, transaction_budget(), &cancellation).unwrap();
     add_full(&mut right_writer, "y", &cancellation);
     right_writer.close().unwrap();
 

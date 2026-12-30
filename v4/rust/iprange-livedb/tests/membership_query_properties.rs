@@ -76,11 +76,12 @@ fn randomized_point_and_pair_queries_match_a_scalar_model() {
             ValueTag::new(b"feeds").unwrap(),
             1,
             &cancellation,
-                true,
-            )
+            true,
+        )
         .unwrap();
-        let mut writer = LiveWriter::open(&file.0, transaction_budget(), &cancellation).unwrap();
         for (index, values) in model.iter().enumerate() {
+            let mut writer =
+                LiveWriter::open(&file.0, transaction_budget(), &cancellation).unwrap();
             let mut operation = writer
                 .begin_create_feed(FeedName::new(&format!("f{index}")).unwrap(), &cancellation)
                 .unwrap();
@@ -93,8 +94,8 @@ fn randomized_point_and_pair_queries_match_a_scalar_model() {
                 }
                 FinishedWorkflow::NoChange(_) => panic!("new feed did not change catalog"),
             }
+            writer.close().unwrap();
         }
-        writer.close().unwrap();
 
         let mut reader = LiveReader::open(&file.0, &cancellation).unwrap();
         let query = reader.membership_query().unwrap();

@@ -108,7 +108,7 @@ func DecodeBlobLeafGeometry(page []byte, expectedLevel *uint16, expectedStart ui
 	}
 	if (expectedLevel != nil && *expectedLevel != 0) ||
 		U16(page[16:18]) != 1 ||
-		U16(page[18:20]) != 0 ||
+		PageLevel(page) != 0 ||
 		U16(page[20:22]) != uint16(blobLeafFixed+dataLen) ||
 		U16(page[22:24]) != PageSize ||
 		page[4] != byte(PageTypeBlobLeaf) ||
@@ -136,8 +136,7 @@ func DecodeBlobLeafGeometry(page []byte, expectedLevel *uint16, expectedStart ui
 // (Rust page_header::common_valid: page size, magic, zero flags, and
 // the exact 32-byte header).
 func BlobCommonValid(page []byte) bool {
-	return len(page) == PageSize && magic4(page, PageMagic[:]) &&
-		page[5] == 0 && U16(page[6:8]) == SlottedHeaderSize
+	return PageCommonValid(page)
 }
 
 // BlobBornValid reports the born-transaction window of one blob page

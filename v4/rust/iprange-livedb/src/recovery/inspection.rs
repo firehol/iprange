@@ -78,9 +78,21 @@ fn inspect_immutable(
     cancellation: &CancellationToken,
 ) -> Result<RecoveryCandidateInspection> {
     let source = ImmutableSource::open(path, cancellation)?;
-    let classified = read_classified(&source.file, cancellation)?;
+    let mut classified = read_classified(&source.file, cancellation)?;
     require_immutable_available(&source, &classified)?;
     source.verify()?;
+    for candidate in classified
+        .candidates(source.public_identity())
+        .into_iter()
+        .flatten()
+    {
+        match crate::close_proof::verify_source(&source.file, candidate.meta_page, &mut || {
+            cancellation.check()
+        }) {
+            Err(Error::Corrupt(_)) => classified.invalidate_proof(candidate.meta_page),
+            other => other?,
+        }
+    }
     inspection(source.public_identity(), &classified)
 }
 
@@ -89,9 +101,21 @@ fn inspect_offline(
     cancellation: &CancellationToken,
 ) -> Result<RecoveryCandidateInspection> {
     let source = OfflineSource::open(path, cancellation)?;
-    let classified = read_classified(&source.file, cancellation)?;
+    let mut classified = read_classified(&source.file, cancellation)?;
     require_offline_available(&source, &classified)?;
     source.verify()?;
+    for candidate in classified
+        .candidates(source.public_identity())
+        .into_iter()
+        .flatten()
+    {
+        match crate::close_proof::verify_source(&source.file, candidate.meta_page, &mut || {
+            cancellation.check()
+        }) {
+            Err(Error::Corrupt(_)) => classified.invalidate_proof(candidate.meta_page),
+            other => other?,
+        }
+    }
     inspection(source.public_identity(), &classified)
 }
 
@@ -140,6 +164,14 @@ fn inspect_live_locked(
     cancellation.check()?;
     let classified = read_classified(file, cancellation)?;
     let current = require_live_current(&classified)?;
+    if let super::classify::GenerationOrder::Proven { current: slot, .. } = classified.order {
+        crate::close_proof::verify_source(file, slot, &mut || cancellation.check()).map_err(
+            |e| match e {
+                Error::Corrupt(_) => Error::LiveRecoveryCurrentGenerationUnreadable,
+                other => other,
+            },
+        )?;
+    }
     if current.database_id != sidecar.header.database_id {
         return Err(live_coordination_error(Error::WrongMode(
             "reader table belongs to a different database",

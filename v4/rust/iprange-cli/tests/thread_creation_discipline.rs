@@ -28,10 +28,7 @@ fn braces(line: &str) -> i64 {
 /// the watchdog site pin cannot be satisfied by the same line number
 /// in another file.
 #[allow(clippy::type_complexity)]
-fn scan_file(
-    path: &Path,
-    problems: &mut Vec<String>,
-) -> (usize, usize, Vec<usize>, Vec<usize>) {
+fn scan_file(path: &Path, problems: &mut Vec<String>) -> (usize, usize, Vec<usize>, Vec<usize>) {
     let text = std::fs::read_to_string(path).expect("read source file");
     let lines: Vec<&str> = text.lines().collect();
     let mut index = 0usize;
@@ -126,9 +123,14 @@ fn no_panicking_thread_spawn_in_product_code() {
             }
         }
     }
-    let mut checked_by_file: std::collections::HashMap<PathBuf, Vec<usize>> =
-        Default::default();
-    walk(&src, &mut problems, &mut checked, &mut skipped, &mut checked_by_file);
+    let mut checked_by_file: std::collections::HashMap<PathBuf, Vec<usize>> = Default::default();
+    walk(
+        &src,
+        &mut problems,
+        &mut checked,
+        &mut skipped,
+        &mut checked_by_file,
+    );
     // The scan must actually observe product code; a parser regression
     // that skips whole files would make the tripwire vacuous.
     assert!(
@@ -152,8 +154,9 @@ fn no_panicking_thread_spawn_in_product_code() {
         !watchdog.is_empty(),
         "session.rs signal watchdog marker not found; the pin is stale"
     );
-    let session_checked = checked_by_file.get(&session).expect(
-        "session.rs was not scanned by the thread-discipline tripwire");
+    let session_checked = checked_by_file
+        .get(&session)
+        .expect("session.rs was not scanned by the thread-discipline tripwire");
     for line in &watchdog {
         assert!(
             session_checked.contains(line),

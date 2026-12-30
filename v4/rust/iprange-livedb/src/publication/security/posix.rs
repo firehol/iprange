@@ -20,7 +20,6 @@ mod acl;
 #[path = "linux.rs"]
 mod acl;
 
-
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Profile {
     uid: u32,
@@ -62,7 +61,10 @@ pub(crate) fn creator_only_commitment(file: &File) -> Result<[u8; 32], Namespace
 fn creator_only_metadata(file: &File) -> Result<std::fs::Metadata, NamespaceError> {
     acl::require_trivial(file)?;
     let metadata = file.metadata().map_err(NamespaceError::Io)?;
-    if !metadata.is_file() || metadata.nlink() != 1 || metadata.mode() & 0o7777 != super::CREATOR_MODE {
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o7777 != super::CREATOR_MODE
+    {
         return Err(NamespaceError::AccessPolicy);
     }
     Ok(metadata)

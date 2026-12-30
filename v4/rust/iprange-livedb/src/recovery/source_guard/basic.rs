@@ -214,7 +214,9 @@ fn select(
     if candidate.source_identity != identity {
         return Err(Error::RecoveryCandidateChanged);
     }
-    read_classified(file, cancellation)?
+    let meta = read_classified(file, cancellation)?
         .selected_meta(&candidate)
-        .ok_or(Error::RecoveryCandidateChanged)
+        .ok_or(Error::RecoveryCandidateChanged)?;
+    crate::close_proof::verify_source(file, candidate.meta_page, &mut || cancellation.check())?;
+    Ok(meta)
 }

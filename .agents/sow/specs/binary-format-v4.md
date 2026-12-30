@@ -250,7 +250,27 @@ Each meta page is exactly 4,096 bytes. Bytes `[0,256)` have this layout:
 | 228 | 24 | reserved | zero |
 | 252 | 4 | `meta_crc32c` | CRC-32C of the full meta page |
 
-Bytes `[256,4096)` MUST be zero. To compute `meta_crc32c`, bytes `[252,256)`
+Legacy headers have zero bytes at `[256,4096)`. A linked publication
+has ASCII `IP4CLOSE` at 256, little-endian u32 chain head at 264 and
+count at 268 and a 32-byte SHA-256 digest at 272.
+
+A little-endian u32 at 304 gives the number N of absolute membership
+owner counts (0 through 128). Each 12-byte record starting at 308 holds
+a little-endian u32 membership ID and little-endian u64 owner count.
+All bytes from 308 + 12N onward are zero. Direct files require N = 0.
+IDs are positive, strictly increasing and below the membership ID limit.
+Each must identify a live dictionary entry with a positive stored count.
+N cannot exceed the membership entry count. Each count is positive and
+at most the range count for membership files or the structure entry
+count for structured files. Validation checks every record against
+independently computed ownership in the same generation.
+
+Hash each changed data page in chain order as its little-endian u32
+physical page number followed by all 4096 sealed bytes, then append header
+bytes `[0,252)` and `[256,272)` to the hash input. Only when N is
+positive, append bytes `[304,308 + 12N)` last. Empty tables preserve
+the earlier linked proof. Earlier readers reject populated tables.
+To compute `meta_crc32c`, bytes `[252,256)`
 are treated as zero.
 
 There is no major field, minor field, feature-negotiation field, extension
@@ -440,6 +460,14 @@ If `metadata_root` is zero, both metadata lengths MUST be zero. If it is
 nonzero, `metadata_compressed_len` MUST be nonzero and the uncompressed length
 MUST be at most `MAX_METADATA_UNCOMPRESSED`.
 
+On cold admission verify the selected chain before exposing, trimming or
+reusing pages. Only a matching post-sync completion in the bound live
+reader table permits skipping this walk. Check count against the committed
+data extent and follow exactly count links, each in that extent with IP4L,
+matching birth transaction and valid CRC. Require zero termination and
+digest equality. An empty chain has head zero. Reject a mismatch without
+automatic rollback. Offline recovery evaluates candidates independently.
+
 ## 5. Common non-meta page header
 
 Except for meta pages, every committed reachable page begins with this
@@ -447,13 +475,13 @@ Except for meta pages, every committed reachable page begins with this
 
 | Offset | Size | Field | Meaning |
 |---:|---:|---|---|
-| 0 | 4 | `page_magic` | ASCII `IP4P` |
+| 0 | 4 | `page_magic` | ASCII `IP4P` or `IP4L` |
 | 4 | 1 | `page_type` | exact type from the table below |
-| 5 | 1 | `page_flags` | zero |
-| 6 | 2 | `header_size` | `32` |
+| 5 | 1 | `page_flags` | IP4P zero, IP4L next page byte 0 |
+| 6 | 2 | `header_size` | IP4P `32`, IP4L next page bytes 1 and 2 |
 | 8 | 8 | `born_txn` | transaction that created this page |
 | 16 | 2 | `item_count` | type-specific count |
-| 18 | 2 | `level` | zero for leaves; positive for branches |
+| 18 | 2 | `level` | IP4P u16 or IP4L low byte only, with next page byte 3 at offset 19. Zero for leaves, positive for branches |
 | 20 | 2 | `lower` | type-specific used-area boundary |
 | 22 | 2 | `upper` | type-specific used-area boundary |
 | 24 | 4 | `aux` | type-specific discriminator |
@@ -743,7 +771,9 @@ An ID leaf is slotted. Its record is:
 | 64 | variable | inline bitmap bytes, when inline |
 
 `bitmap_len == word_count * 8`, using checked arithmetic. `word_count` is
-`1..67,108,864`. `owner_refcount` is nonzero. In a membership file it is the
+`1..67,108,864`. `owner_refcount` is nonzero. The effective count is the header
+record for this ID when present and the stored count otherwise.
+In a membership file the effective count is the
 exact number of current range records whose value is this ID. In a structured
 file it is the exact number of current live structure entries whose payload
 references this ID. A second range referencing an already-live structure entry
@@ -807,6 +837,11 @@ when a structure entry is created or deleted; structure range-refcount changes
 alone do not touch membership refcounts. Commit MUST NOT rescan the complete
 range tree or construct a file-sized in-memory count map. Explicit validation
 recomputes all refcounts independently from the selected owning graph.
+
+Live writers apply buffered membership deltas in ID order directly when
+there is no spill. A zero net delta still requires a valid membership.
+If its owner count is positive the writer preserves the existing record.
+A newly interned entry with no owners still requires removal.
 
 When distinct deltas exceed the bounded heap cache, the operation MUST aggregate
 them in an operation-private page-backed ordered index allocated inside the
@@ -1155,7 +1190,7 @@ allocation candidate zero bit. An absent child is logically all zero and can
 therefore have summary one. Membership ID zero is excluded from candidacy.
 
 Searching scans summary and leaf words as `u64` values and uses the least
-significant one bit. It MUST NOT scan linearly from bit zero across represented
+significant candidate bit under the applicable allocation rule. It MUST NOT scan linearly from bit zero across represented
 pages.
 
 ## 13. Free pages and retirement
@@ -1165,7 +1200,27 @@ page is currently free and safe to overwrite. Meta pages, current reachable
 pages, meta-owned allocator-reserve pages, and retired pages have zero bits.
 Bits beyond `page_count` are zero.
 
-Allocation takes the lowest eligible free-page bit, then aligned tail growth.
+The draft may represent up to 32 reader-safe additions to existing free
+leaves as pending page numbers. Check the mapped bit and reject duplicates
+before staging. Treat the union as the logical bitmap for ordinary search,
+including pairs across word boundaries. Validate both the mapped and logical
+lowest candidates. Reuse cancels a pending addition without copying its path.
+Fold remaining additions for a leaf before a mapped removal can prune it.
+Materialize all leftovers before trimming and sealing. Reserve maintenance
+uses only mapped private paths. Larger groups use ordinary bitmap mutation.
+
+After private scratch, continue the previous run if its next page is
+still free. Otherwise search free bitmap leaves in ascending file order
+for the first adjacent pair within a leaf. Pairs can span words. A run
+can continue across a leaf boundary. Use the lowest isolated page when
+no pair remains. Check the lowest bit of each visited candidate leaf and
+the selected bit against allocation guards. Skip earlier regions already
+proved to contain no pairs in this draft until a bit becomes free.
+A draft-local cursor can remember that only isolated holes remain.
+Freeing a page resets that cursor. The cursor reserves no pages.
+Search is read-only and the writer copies only the selected path.
+Exhaust the bitmap and available reserves before aligned
+tail growth. Feed and membership ID allocation remain lowest-first.
 At `MAX_PAGE_COUNT`, absence of an eligible bit returns
 `PageSpaceExhausted` before mutation. Checked page-number, byte-offset,
 `off_t`, and host-index conversions precede every access.
@@ -1173,7 +1228,7 @@ At `MAX_PAGE_COUNT`, absence of an eligible bit returns
 Active readers do not by themselves change this allocation order. The external
 reader table protects retired transaction groups. Ordinary writes move each
 complete reader-safe group into the free bitmap. Once its bit is committed free,
-the lowest eligible page is reusable even while unrelated readers of safe
+an eligible page is reusable even while unrelated readers of safe
 generations remain active. There is no zero-reader precondition and no
 reader-triggered append-only fallback.
 
@@ -1190,7 +1245,11 @@ A transaction uses reserve entries for bitmap copies. A safe retired page
 may bootstrap the first copy. When no free bits remain, consume the lowest
 remaining reserve before growing the file. Clear the entry on allocation. Four pages are sufficient for the
 maximum free-bitmap path at the `2^32` page limit. Before commit, empty reserve
-slots may be replenished from private leftovers or eligible holes. Never grow the tail solely to fill reserve slots. Reserve contents are ignored
+slots may be replenished from private leftovers or eligible holes.
+Refill from holes uses only paths already private to the draft and
+leaves at least one free bit per participating leaf. A refill can also
+run between reader-safe retirement extents when the reserve empties.
+Never grow the tail solely to fill reserve slots. Reserve contents are ignored
 until overwritten; abort therefore leaves every reserve named by the selected
 meta safely reusable even if the failed draft wrote it.
 
@@ -1267,7 +1326,7 @@ draft itself. Abort and no-op edits publish no maintenance generation.
 Explicit Reclaim remains optional.
 
 Drop unused suffixes from the new page count. Keep the old committed extent
-through data sync, meta publication and meta sync. Then trim under the gate.
+through meta publication and completion of the durability phases. Then trim under the gate.
 A failed trim after durable publication is a cleanup error on a committed
 write. On reopen establish durability before removing excess physical pages.
 
@@ -1338,6 +1397,15 @@ failure. Cleanup failure makes the handle unusable.
 
 ### 14.2 Commit phases and result
 
+A live writer publishes at most one generation. A successful commit,
+including an internally published reclaim, closes the writer under the
+publication gate. Open a new writer for the next update. Previously
+registered readers retain their original generation. An unchanged operation
+or clean abort leaves the writer available for a draft. Close without
+commit discards pending changes. Close after successful publication is
+idempotent. Cleanup failure may require another Close and never authorizes
+a second publication on that writer.
+
 Commit returns a structured result containing:
 
 ```text
@@ -1381,11 +1449,10 @@ The durability phases are:
 1. Acquire the live operation lock; recheck the writer lease, retained
    identities, sidecar binding, and unchanged selected generation, then
    complete the target meta using only prepared state.
-2. Synchronize every new or changed non-meta page and required file growth.
+2. Seal the changed pages and links. Outside Linux also synchronize changed pages and file growth.
 3. Begin writing the complete target meta page.
-4. Synchronize the target meta page to durable storage.
-5. While still holding the operation lock, update the writer lease to the new
-   selected transaction and apply the platform tail-cleanup rule to excess
+4. Synchronize the target meta page and all outstanding changes to durable storage.
+5. While still holding the operation lock, apply the platform tail-cleanup rule to excess
    growth and a newly free suffix. Report any remaining excess on failure
    against the new committed identity and length.
 
@@ -1416,7 +1483,11 @@ for idempotent `Close`.
 
 "Synchronize" is an exact durability operation, not a buffered write or close:
 
-- Linux and FreeBSD flush dirty mappings with `msync(MS_SYNC)` and call
+- Linux uses shared mappings and one `fsync` on the retained main descriptor
+  at phase 4 for the changed pages, file growth and header together.
+  Publish the completion record only after success, while holding the gate.
+  Namespace changes require separate directory synchronization.
+- FreeBSD flushes dirty mappings with `msync(MS_SYNC)` and call
   `fsync` on the retained main descriptor at phases 2 and 4; namespace changes
   are followed by `fsync` on the retained directory descriptor.
 - macOS flushes dirty mappings with `msync(MS_SYNC)` and uses
@@ -2102,11 +2173,30 @@ locks are held; sidecar content never uses a read/write/seek API.
 
 ### 15.1 Exact sidecar layout
 
-The exact sidecar length is checked as:
+New reader tables occupy exactly `4096 + capacity * 16 + 32` bytes.
+Legacy tables end immediately after the slots at `4096 + capacity * 16`.
+Accept only those two sizes. Opening a legacy table never changes its size.
+Older SDKs require the previous length, so update all cooperating binaries
+before creating extended tables.
 
-```text
-4096 + capacity * 16
-```
+An explicit offline upgrade holds exclusive main lifetime locks, resolves
+adjacent and relocated registrations, verifies binding and backs up each
+table before changing any lengths. Append 32 zero bytes in place, sync the
+file and recheck identity, prefix, geometry and binding. A retry accepts
+a mixture of original and completed lengths. Reversal may remove only
+an unused zero extension from an originally legacy table while the same
+generation, pair, attributes and original bytes still match the backup.
+
+The final 32 bytes after the slots in an extended table hold a disposable
+completion record. Under the exclusive gate after successful main sync,
+write SHA-256 over ASCII `IP4SYNC1`, the retained main and sidecar local
+identities in that order (each little-endian kind u16 and 32 encoded bytes),
+the 16-byte sidecar ID and the selected 4096-byte main header. The table
+requires no sync for this write. A matching record proves the main sync
+completed for this exact generation. Missing, stale, malformed or partially
+written bytes confer no authority. The ordinary slot scan excludes the
+record. A confirmation never replaces validation of the header pair,
+geometry, binding or reader slots.
 
 `capacity` is a nonzero caller-selected `u32`. The first 4,096 bytes are one
 checksummed header page:
@@ -2245,6 +2335,8 @@ samples the oldest registered generation under the gate, then releases it.
 A writer opening a database with retired pages must establish the durability
 of the visible header before recycling, even at unchanged physical length.
 A preceding writer may have died after writing its header but before sync.
+A matching completion record satisfies this durability check. Otherwise
+retain the recovery sync before reusing retired pages or trimming a tail.
 
 Commit preparation finishes before taking the gate. The writer then holds the
 gate exclusively while it:
@@ -2252,11 +2344,11 @@ gate exclusively while it:
 1. rechecks the retained main and sidecar path identities and ready header;
 2. reselects and requires the unchanged committed base generation;
 3. scans every reader slot for malformed active state;
-4. synchronizes all private non-meta pages and file growth;
+4. checks prepared changes and applies the platform phase 2 rule above;
 5. writes the complete alternate meta page;
-6. synchronizes that meta page
+6. completes phase 4 and records successful completion before releasing the gate
 7. removes any free suffix from the physical file when supported
-8. releases the gate.
+8. releases the writer lease, then the gate and lifetime lock.
 
 Existing readers continue through retained mappings limited to their pinned
 committed extent. New readers cannot select a generation until publication
@@ -2664,6 +2756,14 @@ or privately creates it at the lowest free index. Exact lookup never creates.
 Rename requires the destination name absent and preserves the index/membership.
 Delete removes the catalog entry, clears that feed from every membership, and
 makes the index reusable only after commit.
+
+Rust `apply_feed_v4` and `apply_feed_v6` and Go `ApplyFeedV4` and
+`ApplyFeedV6` accept an inclusive interval, current transaction feed
+reference and membership operation. The operand is the set containing
+only that feed. Validate the family, interval and current catalog entry
+before editing. Apply the same five operations below without allocating
+an ID for the operand. Only the resulting memberships require storage.
+This leaves the existing builder and structured transactions unchanged.
 
 The SDK provides an incremental, bounded builder that combines one or more
 transaction-bound `FeedRef` values into an opaque operation-bound

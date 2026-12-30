@@ -103,10 +103,7 @@ impl Destination {
         Self::bind_following(path, crate::publication::security::creator_only_requested())
     }
 
-    pub(crate) fn bind_following(
-        path: &Path,
-        creator_only: bool,
-    ) -> Result<Self, NamespaceError> {
+    pub(crate) fn bind_following(path: &Path, creator_only: bool) -> Result<Self, NamespaceError> {
         let component = path.file_name().ok_or(NamespaceError::InvalidName)?;
         path::validate_main_name(component).map_err(|_| NamespaceError::InvalidName)?;
         let (main, coordination, encoding) = platform::destination_names(component)?;

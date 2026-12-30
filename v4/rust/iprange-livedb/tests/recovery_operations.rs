@@ -140,6 +140,7 @@ fn terminal_recovery_sink_result_wins_over_a_later_sidecar_sigbus() {
         let candidate = inspect(&files.live, RecoveryInspectionMode::Live, 2);
         let root = selected_range_root(&files.live);
         let mut main = OpenOptions::new().write(true).open(&files.live).unwrap();
+        let original = fs::read(&files.live).unwrap()[root as usize * 4096 + 100];
         main.seek(SeekFrom::Start(u64::from(root) * 4096 + 100))
             .unwrap();
         main.write_all(&[0x5a]).unwrap();
@@ -189,6 +190,12 @@ fn terminal_recovery_sink_result_wins_over_a_later_sidecar_sigbus() {
             .unwrap()
             .set_len(sidecar_len)
             .unwrap();
+        // Clearing the trailer forces cold verification before a new claim.
+        assert!(LiveReader::open(&files.live, &CancellationToken::new()).is_err());
+        main.seek(SeekFrom::Start(u64::from(root) * 4096 + 100))
+            .unwrap();
+        main.write_all(&[original]).unwrap();
+        main.sync_all().unwrap();
         let mut reader = LiveReader::open(&files.live, &CancellationToken::new()).unwrap();
         reader.close().unwrap();
     }

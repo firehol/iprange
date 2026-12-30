@@ -185,7 +185,8 @@ fn observe(
                     .is_some_and(|regular| {
                         regular.identity == expected
                             && (expected_security == [0; 32]
-                                || regular.creator_only_commitment().ok() == Some(expected_security))
+                                || regular.creator_only_commitment().ok()
+                                    == Some(expected_security))
                     });
             Observation {
                 presence: ArtifactPresence::Present,

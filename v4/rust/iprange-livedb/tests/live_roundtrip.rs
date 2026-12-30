@@ -63,8 +63,8 @@ fn creation_failure_before_artifacts_is_reported_without_residue() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     assert_eq!(result.state, CreationState::NotCreated);
     assert!(!result.residue_possible);
@@ -83,8 +83,8 @@ fn live_generations_are_atomic_and_old_readers_stay_pinned() {
         ValueTag::new(b"asn").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     assert_eq!(created.state, CreationState::Created);
     assert!(!created.residue_possible);
@@ -137,8 +137,8 @@ fn abort_and_noop_never_publish_a_generation() {
         ValueTag::new(b"").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
@@ -174,8 +174,8 @@ fn full_ipv6_space_round_trips_without_endpoint_overflow() {
         ValueTag::new(b"geo").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();
@@ -210,20 +210,22 @@ fn reclamation_waits_for_old_readers_then_auto_publishes() {
         ValueTag::FIRST_SEEN,
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.assign_v4(Ipv4Key(10), Ipv4Key(20), 1).unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut pinned = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert_eq!(pinned.info().unwrap().transaction_id, 2);
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.assign_v4(Ipv4Key(12), Ipv4Key(18), 2).unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     assert!(matches!(
         writer
@@ -268,8 +270,8 @@ fn safe_reclaimed_pages_are_reused_while_a_newer_reader_is_pinned() {
         ValueTag::FIRST_SEEN,
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
@@ -281,10 +283,12 @@ fn safe_reclaimed_pages_are_reused_while_a_newer_reader_is_pinned() {
             .unwrap();
     }
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.clear_v4(Ipv4Key(0), Ipv4Key(1_023)).unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let mut pinned = LiveReader::open(&files.main, &cancellation).unwrap();
     assert_eq!(pinned.info().unwrap().transaction_id, 3);
@@ -330,8 +334,8 @@ fn failed_reclamation_discards_its_complete_private_draft() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();
@@ -342,6 +346,7 @@ fn failed_reclamation_discards_its_complete_private_draft() {
         transaction.assign_v4(Ipv4Key(n), Ipv4Key(n), 3).unwrap();
     }
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.clear_v4(Ipv4Key(100), Ipv4Key(4095)).unwrap();
     transaction.assign_v4(Ipv4Key(12), Ipv4Key(18), 2).unwrap();
@@ -384,17 +389,19 @@ fn cancelled_reclamation_leaves_the_committed_generation_unchanged() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let token = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &token).unwrap();
     let mut transaction = writer.begin_direct_transaction(&token).unwrap();
     transaction.assign_v4(Ipv4Key(10), Ipv4Key(20), 1).unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &token).unwrap();
     let mut transaction = writer.begin_direct_transaction(&token).unwrap();
     transaction.assign_v4(Ipv4Key(12), Ipv4Key(18), 2).unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &token).unwrap();
 
     let cancelled = CancellationToken::new();
     cancelled.cancel();
@@ -422,8 +429,8 @@ fn metadata_is_atomic_exact_and_visible_to_the_staging_writer() {
         ValueTag::FIRST_SEEN,
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut old = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert_eq!(old.metadata_json_len().unwrap(), None);
@@ -484,8 +491,8 @@ fn equal_replacement_and_clear_have_the_exact_generation_semantics() {
         ValueTag::new(b"asn").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();
@@ -504,6 +511,7 @@ fn equal_replacement_and_clear_have_the_exact_generation_semantics() {
             .attempted_transaction_id,
         2
     );
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut transaction = writer.begin_direct_transaction(&cancellation).unwrap();
     transaction.assign_v4(Ipv4Key(1), Ipv4Key(2), 9).unwrap();
@@ -521,6 +529,7 @@ fn equal_replacement_and_clear_have_the_exact_generation_semantics() {
             .attempted_transaction_id,
         3
     );
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     assert!(writer.clear_metadata_json(&cancellation).unwrap());
     assert_eq!(writer.metadata_json_len().unwrap(), None);
     assert_eq!(
@@ -530,6 +539,7 @@ fn equal_replacement_and_clear_have_the_exact_generation_semantics() {
             .attempted_transaction_id,
         4
     );
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     assert!(!writer.clear_metadata_json(&cancellation).unwrap());
     assert!(matches!(
         writer.commit(&CancellationToken::new()),
@@ -554,8 +564,8 @@ fn metadata_resource_failure_aborts_all_earlier_draft_changes() {
         ValueTag::FIRST_SEEN,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut tiny = budget();
     tiny.max_heap_bytes = 1;
@@ -580,4 +590,60 @@ fn metadata_resource_failure_aborts_all_earlier_draft_changes() {
     assert_eq!(reader.lookup_direct_v4(Ipv4Key(15)).unwrap(), None);
     assert_eq!(reader.metadata_json().unwrap(), None);
     reader.close().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn separate_registration_preserves_live_reader_generations() {
+    use iprange_livedb::relocate_live_registration;
+    let root = TestPair::new("relocation");
+    let registry = root.main.join(".iprange-readers");
+    fs::create_dir_all(&registry).unwrap();
+    let files = TestPair {
+        main: root.main.join("feed/main"),
+    };
+    fs::create_dir(files.main.parent().unwrap()).unwrap();
+    let token = CancellationToken::new();
+    let result = create_live(
+        &files.main,
+        AddressFamily::Ipv4,
+        ValueKind::Direct,
+        iprange_livedb::StructureKind::None,
+        ValueTag::FIRST_SEEN,
+        2,
+        &token,
+        false,
+    )
+    .unwrap();
+    assert_eq!(result.state, CreationState::Created);
+    let bytes = fs::read(&files.main).unwrap();
+    let path = relocate_live_registration(&files.main, 1, &token).unwrap();
+    assert_eq!(path.parent(), Some(registry.as_path()));
+    assert_eq!(
+        relocate_live_registration(&files.main, 1, &token).unwrap(),
+        path
+    );
+    assert_eq!(bytes, fs::read(&files.main).unwrap());
+    assert!(ImmutableReader::open(&files.main).is_err());
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&files.main, fs::Permissions::from_mode(0o400)).unwrap();
+    let mut previous = LiveReader::open(&files.main, &token).unwrap();
+    fs::set_permissions(&files.main, fs::Permissions::from_mode(0o600)).unwrap();
+    let mut writer = LiveWriter::open(&files.main, budget(), &token).unwrap();
+    let mut tx = writer.begin_direct_transaction(&token).unwrap();
+    tx.assign_v4(Ipv4Key(1), Ipv4Key(5), 7).unwrap();
+    tx.commit().unwrap();
+    writer.close().unwrap();
+    let mut current = LiveReader::open(&files.main, &token).unwrap();
+    assert_eq!(previous.info().unwrap().transaction_id, 1);
+    assert_eq!(current.info().unwrap().transaction_id, 2);
+    previous.close().unwrap();
+    current.close().unwrap();
+    fs::create_dir(files.sidecar().join("extra")).unwrap();
+    assert!(LiveReader::open(&files.main, &token).is_err());
+    fs::remove_dir(files.sidecar().join("extra")).unwrap();
+    fs::remove_file(path).unwrap();
+    assert!(LiveReader::open(&files.main, &token).is_err());
+    assert!(ImmutableReader::open(&files.main).is_err());
+    fs::remove_dir_all(&root.main).unwrap();
 }

@@ -9,6 +9,7 @@ use super::{
 
 #[derive(Clone, Copy)]
 pub(crate) struct RecoveryMetaState {
+    pub(crate) proof: Option<[u8; 32]>,
     pub(crate) order: Result<MetaV4, MetaProblem>,
     pub(crate) recovery: Result<MetaV4, MetaProblem>,
 }
@@ -19,7 +20,18 @@ pub(crate) fn classify_recovery_meta<S: ByteSource>(page: S) -> RecoveryMetaStat
         Ok(identity.meta)
     });
     let recovery = order.and_then(recovery_valid);
-    RecoveryMetaState { order, recovery }
+    RecoveryMetaState {
+        order,
+        recovery,
+        proof: order.ok().map(|_| {
+            use sha2::{Digest, Sha256};
+            let mut hash = Sha256::new();
+            for at in (0..crate::contract::PAGE_SIZE).step_by(128) {
+                hash.update(page.array::<128>(at).expect("complete header"));
+            }
+            hash.finalize().into()
+        }),
+    }
 }
 
 fn recovery_valid(meta: MetaV4) -> Result<MetaV4, MetaProblem> {

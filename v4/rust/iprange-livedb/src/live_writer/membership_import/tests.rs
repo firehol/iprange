@@ -77,8 +77,8 @@ fn open_import_processing_allocates_no_heap() {
             ValueTag::new(b"membership").unwrap(),
             4,
             &crate::CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
     }
 
@@ -89,6 +89,12 @@ fn open_import_processing_allocates_no_heap() {
     )
     .unwrap();
     create_feed(&mut source_writer, "alpha", 0, 199);
+    source_writer = LiveWriter::open(
+        &source_files.main,
+        budget(),
+        &crate::CancellationToken::new(),
+    )
+    .unwrap();
     create_feed(&mut source_writer, "beta", 100, 299);
     source_writer.close().unwrap();
 

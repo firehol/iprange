@@ -146,6 +146,7 @@ fn content_evidence(
         Err(Error::Format(_) | Error::Corrupt(_)) => return Ok(None),
         Err(error) => return Err(error),
     };
+    crate::close_proof::verify(&mapping, &bootstrap)?;
     let sha512 =
         output::digest_cancellable(&mapping, byte_length, cancellation).map_err(output_error)?;
     let meta = bootstrap.meta;

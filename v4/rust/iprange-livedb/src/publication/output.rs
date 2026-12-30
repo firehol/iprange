@@ -71,7 +71,8 @@ impl CreatedOutput {
     }
 
     fn create_with(path: &Path, require_absent: bool, creator_only: bool) -> Result<Self, Error> {
-        let destination = Destination::bind_following(path, creator_only).map_err(Error::Namespace)?;
+        let destination =
+            Destination::bind_following(path, creator_only).map_err(Error::Namespace)?;
         if require_absent {
             destination
                 .require_fail_if_exists_available()
@@ -513,6 +514,7 @@ fn inspect_exact(
     let page1 = mapping.page(1, 2).map_err(Error::Sdk)?;
     let opened = bootstrap::open_meta_pages(page0, page1, byte_length, OpenMode::ImmutableReader)
         .map_err(|_| Error::Bootstrap)?;
+    crate::close_proof::verify(mapping, &opened).map_err(Error::Sdk)?;
     if opened.meta != expected {
         return Err(Error::FinishedMetaChanged);
     }

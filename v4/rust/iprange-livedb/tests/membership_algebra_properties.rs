@@ -95,14 +95,14 @@ fn randomized_global_algebra_matches_a_scalar_address_model() {
             ValueTag::new(b"feeds").unwrap(),
             1,
             &cancellation,
-                true,
-            )
+            true,
+        )
         .unwrap();
-        let mut writer = LiveWriter::open(path, transaction_budget(), &cancellation).unwrap();
         for (feed, coverage) in source_model[source_index].iter().enumerate() {
+            let mut writer = LiveWriter::open(path, transaction_budget(), &cancellation).unwrap();
             add_feed(&mut writer, &format!("f{feed}"), coverage);
+            writer.close().unwrap();
         }
-        writer.close().unwrap();
     }
 
     let mut readers: Vec<_> = source_paths

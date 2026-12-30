@@ -16,8 +16,7 @@ pub fn creator_only_requested() -> bool {
 /// platform: the switch-asserting tests include portable ones (the
 /// crafted-header classifier test), not only the unix mode tests.
 #[cfg(test)]
-pub(crate) static CREATOR_ONLY_ENV_LOCK: std::sync::Mutex<()> =
-    std::sync::Mutex::new(());
+pub(crate) static CREATOR_ONLY_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Turns the process switch on for one test and restores the previous
 /// value when dropped. Rust tests in one binary share the process, so a
@@ -66,10 +65,10 @@ mod platform;
 mod platform;
 
 #[cfg(windows)]
-pub(crate) use platform::{create_private, create_unprotected};
-#[cfg(windows)]
 #[doc(hidden)]
 pub use platform::create_private_artifact;
+#[cfg(windows)]
+pub(crate) use platform::{create_private, create_unprotected};
 /// The creator-only creation mode on POSIX platforms (Windows applies
 /// the DACL instead). Platform-independent by value so every create
 /// site names the same constant (the wrong-site-mutation confusion of

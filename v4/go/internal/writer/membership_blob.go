@@ -244,7 +244,7 @@ func releaseMembershipBlobPage(store tree.RetiringStore, pageNumber uint32, expe
 	if err != nil {
 		return err
 	}
-	level := format.U16(page[format.HeaderLevel:])
+	level := format.PageLevel(page)
 	born := format.U64(page[format.HeaderBorn:])
 	if level == 0 {
 		err = releaseMembershipBlobLeaf(store, pageNumber, expectedLevel, total, next)
@@ -397,7 +397,7 @@ func findMembershipBlobLeaf(store tree.Store, root uint32, totalBytes, target ui
 		if err != nil {
 			return membershipBlobFoundLeaf{}, err
 		}
-		level := format.U16(page[format.HeaderLevel:])
+		level := format.PageLevel(page)
 		if level == 0 {
 			start := binary.LittleEndian.Uint64(page[membershipBlobLeafStartOffset:])
 			length := int(binary.LittleEndian.Uint16(page[membershipBlobLeafLengthOffset:]))

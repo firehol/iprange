@@ -52,8 +52,8 @@ fn slice_ingestion_and_feed_comparison_allocate_nothing_per_record() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &crate::CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&files.main, budget(), &crate::CancellationToken::new()).unwrap();
@@ -89,8 +89,8 @@ fn slice_ingestion_and_feed_comparison_allocate_nothing_per_record() {
     assert_eq!(allocations, 0);
     assert_eq!(work.tree_lookups, 1);
     assert_eq!(
-        work.source_passes, 1,
-        "ordered empty-map creation rescanned the completed range tree"
+        work.source_passes, 0,
+        "buffered finish should not scan a tree"
     );
     assert_eq!(work.output_passes, 0);
     assert_eq!(
@@ -101,7 +101,7 @@ fn slice_ingestion_and_feed_comparison_allocate_nothing_per_record() {
     assert_eq!(work.membership_lookups, 1);
     assert_eq!(work.membership_interns, 0);
     assert_eq!(work.membership_refcount_batches, 1);
-    assert_eq!(work.membership_delta_spills, 1);
+    assert_eq!(work.membership_delta_spills, 0);
     assert!(matches!(&finished, FinishedWorkflow::Changed(_)));
     finished.abort().unwrap();
     writer.close().unwrap();
@@ -118,8 +118,8 @@ fn second_feed_aggregates_alternating_membership_deltas() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let ranges: Vec<_> = (0..1_000)
         .map(|index| AddressRange {
@@ -143,6 +143,7 @@ fn second_feed_aggregates_alternating_membership_deltas() {
         }
         FinishedWorkflow::NoChange(_) => panic!("feed creation cannot be a no-op"),
     }
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let mut second = writer
         .begin_create_feed(FeedName::new("second").unwrap(), &cancellation)
@@ -173,8 +174,8 @@ fn exact_feed_workflows_lookup_each_name_once() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
     let name = FeedName::new("feed").unwrap();
@@ -189,6 +190,7 @@ fn exact_feed_workflows_lookup_each_name_once() {
         }
         FinishedWorkflow::NoChange(_) => panic!("feed creation cannot be a no-op"),
     }
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let (replace, work) = crate::work::measure(|| writer.begin_replace_feed(name, &cancellation));
     assert_eq!(work.catalog_lookups, 1);
@@ -243,6 +245,7 @@ fn unchanged_fragmented_feed_skips_combinations_and_reference_spills() {
             prepared.commit().unwrap().durability,
             CommitDurability::Committed
         );
+        writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
     }
     let name = FeedName::new("bit0").unwrap();
     let ranges = (1..512).step_by(2).map(|i| range(i, i)).collect::<Vec<_>>();
@@ -282,6 +285,7 @@ fn feed_prefix_and_split_preserve_canonical_run_references() {
         panic!()
     };
     prepared.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
     for ranges in [
         vec![range(0, 15)],
         vec![range(0, 3), range(8, 15)],
@@ -297,6 +301,7 @@ fn feed_prefix_and_split_preserve_canonical_run_references() {
             prepared.commit().unwrap().durability,
             CommitDurability::Committed
         );
+        writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
         let mut reader = crate::LiveReader::open(&files.main, &cancellation).unwrap();
         {
             use crate::RangeSource;
@@ -356,6 +361,7 @@ fn populated_ipv6_feed_splits_and_rejoins_across_the_full_space() {
         panic!()
     };
     prepared.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &cancel).unwrap();
     for ranges in [ends.as_slice(), full.as_slice()] {
         let mut tx = writer.begin_replace_feed(name, &cancel).unwrap();
         tx.add_ranges_v6_slice(ranges).unwrap();
@@ -366,6 +372,7 @@ fn populated_ipv6_feed_splits_and_rejoins_across_the_full_space() {
             prepared.commit().unwrap().durability,
             CommitDurability::Committed
         );
+        writer = LiveWriter::open(&files.main, budget(), &cancel).unwrap();
         validate_live_pair(&files);
         let mut reader = crate::LiveReader::open(&files.main, &cancel).unwrap();
         {

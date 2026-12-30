@@ -157,6 +157,8 @@ MembershipScope	MembershipScope::named_from
 MembershipScope	MembershipScope::require_operation_reservation
 MembershipTransaction	MembershipTransaction::abort
 MembershipTransaction	MembershipTransaction::add_feed
+MembershipTransaction	MembershipTransaction::apply_feed_v4
+MembershipTransaction	MembershipTransaction::apply_feed_v6
 MembershipTransaction	MembershipTransaction::apply_v4
 MembershipTransaction	MembershipTransaction::apply_v6
 MembershipTransaction	MembershipTransaction::clear_metadata_json

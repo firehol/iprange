@@ -543,3 +543,6 @@ range/family primitives and DNS resolver. It has no SDK dependency. The CLI
 retains file loading and exit policy and supplies a `DiagnosticSink`; parser
 warnings are returned unchanged in `LineOutcome`. Split raw records before
 NUL truncation. SOW-0038 tracks extraction and validation.
+
+SOW-0044 adds whole-table membership_cursor_v4 and membership_cursor_v6
+to the Rust readers. Match bitmap indices to the same pinned reader.

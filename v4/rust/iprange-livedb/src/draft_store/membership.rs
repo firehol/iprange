@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::feed::FeedEntry;
 use crate::key::{IpKey, Ipv4Key, Ipv6Key};
 use crate::membership_delta;
-use crate::membership_dictionary::{self, Interned, State};
+use crate::membership_dictionary::{self, Interned, Operand, State};
 use crate::range_mutation;
 
 use super::DraftStore;
@@ -98,9 +98,13 @@ impl DraftStore<'_> {
         operation: MembershipOperation,
     ) -> Result<bool> {
         let (membership_id, word_count) = membership.stored();
-        self.apply_membership(from, to, membership_id, word_count, operation, &mut || {
-            Ok(())
-        })
+        self.apply_membership(
+            from,
+            to,
+            Operand::Stored(membership_id, word_count),
+            operation,
+            &mut || Ok(()),
+        )
     }
 
     pub(crate) fn delete_current_feed_membership(&mut self, feed: FeedEntry) -> Result<()> {
@@ -123,8 +127,7 @@ impl DraftStore<'_> {
                 self.apply_membership(
                     Ipv4Key::MIN,
                     Ipv4Key::MAX,
-                    member_id,
-                    member_words,
+                    Operand::Stored(member_id, member_words),
                     MembershipOperation::Difference,
                     checkpoint,
                 )?;
@@ -133,8 +136,7 @@ impl DraftStore<'_> {
                 self.apply_membership(
                     Ipv6Key::MIN,
                     Ipv6Key::MAX,
-                    member_id,
-                    member_words,
+                    Operand::Stored(member_id, member_words),
                     MembershipOperation::Difference,
                     checkpoint,
                 )?;
@@ -181,6 +183,36 @@ impl DraftStore<'_> {
         result
     }
 
+    fn apply_owner_change(
+        &mut self,
+        state: &mut State,
+        delta: membership_delta::Delta,
+        small: bool,
+    ) -> Result<()> {
+        let id = delta.id;
+        let current = self.draft.proof.counts.get(id);
+        if small && delta.change != 0 && u64::from(id) < self.draft.base.membership_id_limit {
+            let base = membership_dictionary::stored_count(self, state.id_root, id)?;
+            if base != 0 {
+                let next =
+                    membership_dictionary::changed_refcount(current.unwrap_or(base), delta.change)?;
+                if next != 0
+                    && self
+                        .draft
+                        .proof
+                        .counts
+                        .set(id, if next == base { 0 } else { next })
+                {
+                    return Ok(());
+                }
+            }
+        }
+        if current.is_some() && delta.change != 0 {
+            self.draft.proof.counts.set(id, 0);
+        }
+        membership_dictionary::apply_effective_delta(self, state, delta, current)
+    }
+
     pub(super) fn finish_membership_deltas_with_checkpoint<F>(
         &mut self,
         checkpoint: &mut F,
@@ -199,18 +231,26 @@ impl DraftStore<'_> {
         }
         let mut root = self.draft.membership_delta_root;
         let mut pending = self.draft.membership_delta_pending;
-        let flushed = membership_delta::flush(self, &mut root, &mut pending);
-        self.draft.membership_delta_root = root;
-        self.draft.membership_delta_pending = pending;
-        flushed?;
-        if self.draft.membership_delta_root == 0 {
-            return Ok(());
-        }
         let mut state = self.membership_state();
-        let mut deltas = membership_delta::Drain::new(self, self.draft.membership_delta_root)?;
-        while let Some(delta) = deltas.next(self)? {
-            checkpoint()?;
-            membership_dictionary::apply_delta(self, &mut state, delta)?;
+        if root == 0 {
+            if pending.is_empty() {
+                return Ok(());
+            }
+            // Preserve tree drain order without allocating a scratch page.
+            for delta in pending.ordered() {
+                checkpoint()?;
+                self.apply_owner_change(&mut state, delta, true)?;
+            }
+        } else {
+            let flushed = membership_delta::flush(self, &mut root, &mut pending);
+            self.draft.membership_delta_root = root;
+            self.draft.membership_delta_pending = pending;
+            flushed?;
+            let mut deltas = membership_delta::Drain::new(self, root)?;
+            while let Some(delta) = deltas.next(self)? {
+                checkpoint()?;
+                self.apply_owner_change(&mut state, delta, false)?;
+            }
         }
         self.draft.membership_delta_root = 0;
         self.draft.membership_delta_pending = membership_delta::Pending::new();
@@ -256,12 +296,21 @@ impl DraftStore<'_> {
         self.track_membership_owner_refcount(interned.id, 0)
     }
 
+    pub(crate) fn apply_feed<K: IpKey>(
+        &mut self,
+        from: K,
+        to: K,
+        bit: u32,
+        operation: MembershipOperation,
+    ) -> Result<bool> {
+        self.apply_membership(from, to, Operand::Feed(bit), operation, &mut || Ok(()))
+    }
+
     fn apply_membership<K: IpKey, F>(
         &mut self,
         from: K,
         to: K,
-        membership_id: u32,
-        word_count: u32,
+        operand: Operand,
         operation: MembershipOperation,
         checkpoint: &mut F,
     ) -> Result<bool>
@@ -273,12 +322,7 @@ impl DraftStore<'_> {
         let changed =
             range_mutation::transform(self, &mut root, &mut count, from, to, |store, current| {
                 checkpoint()?;
-                store.combine_memberships(
-                    current.unwrap_or(0),
-                    membership_id,
-                    word_count,
-                    operation,
-                )
+                store.combine_operand(current.unwrap_or(0), operand, operation)
             })?;
         self.draft.meta.range_root = root;
         self.draft.meta.range_record_count = count;
@@ -293,15 +337,22 @@ impl DraftStore<'_> {
         supplied_words: u32,
         operation: MembershipOperation,
     ) -> Result<Option<u32>> {
-        let mut state = self.membership_state();
-        let interned = membership_dictionary::combine(
-            self,
-            &mut state,
+        self.combine_operand(
             current,
-            supplied,
-            supplied_words,
+            Operand::Stored(supplied, supplied_words),
             operation,
-        )?;
+        )
+    }
+
+    fn combine_operand(
+        &mut self,
+        current: u32,
+        operand: Operand,
+        operation: MembershipOperation,
+    ) -> Result<Option<u32>> {
+        let mut state = self.membership_state();
+        let interned =
+            membership_dictionary::combine_operand(self, &mut state, current, operand, operation)?;
         self.track_new_membership(&interned)?;
         self.store_membership_state(state);
         Ok((interned.id != 0).then_some(interned.id))

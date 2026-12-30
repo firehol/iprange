@@ -585,6 +585,7 @@ func TestPublicProjectHistoryUnrelatedFeedsSurviveRerun(t *testing.T) {
 	}
 
 	secondSource := histSource(t, sourcePath)
+	w = openTestGeneration(t, destinationPath)
 	second, err := w.ProjectHistory(HistoryProjectionSource{Kind: HistoryProjectionSourceLive, Live: secondSource}, []HistoryWindow{{FeedName: "recent", Cutoff: 15}, {FeedName: "very-recent", Cutoff: 25}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -607,6 +608,7 @@ func TestPublicProjectHistoryUnrelatedFeedsSurviveRerun(t *testing.T) {
 
 	thirdSource := histSource(t, sourcePath)
 	defer thirdSource.Close()
+	w = openTestGeneration(t, destinationPath)
 	third, err := w.ProjectHistory(HistoryProjectionSource{Kind: HistoryProjectionSourceLive, Live: thirdSource}, []HistoryWindow{{FeedName: "recent", Cutoff: 15}, {FeedName: "very-recent", Cutoff: 25}}, nil)
 	if err != nil {
 		t.Fatal(err)

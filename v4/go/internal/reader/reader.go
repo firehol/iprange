@@ -42,6 +42,7 @@ type ImmutableReader struct {
 	m         *mapping.Mapping
 	meta      format.Meta
 	selection MetaSelection
+	slot      uint8
 }
 
 // NewImmutable wraps an already-selected mapping and generation into an
@@ -95,6 +96,10 @@ func OpenImmutable(path string) (*ImmutableReader, error) {
 	// physical, so the remap covers the whole file — but a huge corrupt
 	// file never got mapped because bootstrap ran on 2 pages only.
 	if err := m.Remap(r.meta.PageCount * format.PageSize); err != nil {
+		m.Close()
+		return nil, err
+	}
+	if err := m.VerifyClose(r.slot, nil); err != nil {
 		m.Close()
 		return nil, err
 	}
@@ -210,6 +215,7 @@ func (r *ImmutableReader) bootstrapModeWith(mode bootstrap.Mode, physical uint64
 	if err != nil {
 		return err
 	}
+	r.slot = res.SelectedMetaPage
 	r.meta = res.Meta
 	r.selection = res.Selection
 	return nil
@@ -225,30 +231,21 @@ func (r *ImmutableReader) SelectRegisteredGeneration(physical uint64) error {
 	return r.bootstrapModeWith(bootstrap.ModeLiveReader, physical)
 }
 
-// OpenLiveMapped builds the logical reader core over an already-open live
-// mapping (Rust database_file::map_reader with OpenMode::LiveReader): the
-// mapping is bootstrapped in ModeLiveReader over a freshly sampled
-// physical extent and remapped to the selected committed extent, giving
-// the caller the database identity needed before the sidecar is opened.
-// The fresh stat matches Rust bootstrap_file's file.metadata().len() at
-// the bootstrap moment: the open-time stat may already be stale because
-// the writer commits without holding the shared lifetime lock. The
-// gate-side fresh-stat re-selection runs later through
-// SelectRegisteredGeneration. On error the mapping is left open and owned
-// by the caller, which runs the live open unwind.
+// OpenLiveMapped reads identity only. Selection and remapping require the gate.
 func OpenLiveMapped(m *mapping.Mapping) (*ImmutableReader, error) {
-	physical, err := m.FileSize()
+	p0, err := m.Page(0)
 	if err != nil {
 		return nil, err
 	}
-	r := &ImmutableReader{m: m}
-	if err := r.bootstrapModeWith(bootstrap.ModeLiveReader, physical); err != nil {
+	p1, err := m.Page(1)
+	if err != nil {
 		return nil, err
 	}
-	if err := m.Remap(r.meta.PageCount * format.PageSize); err != nil {
+	id, err := bootstrap.DatabaseIDFromPages(p0, p1)
+	if err != nil {
 		return nil, err
 	}
-	return r, nil
+	return &ImmutableReader{m: m, meta: format.Meta{DatabaseID: id}}, nil
 }
 
 // Close releases the mapping and the shared lifetime lock.
@@ -260,7 +257,8 @@ func (r *ImmutableReader) Close() error { return r.m.Close() }
 func (r *ImmutableReader) Unmap() error { return r.m.Unmap() }
 
 // Meta returns the selected committed meta page.
-func (r *ImmutableReader) Meta() format.Meta { return r.meta }
+func (r *ImmutableReader) SelectedSlot() uint8 { return r.slot }
+func (r *ImmutableReader) Meta() format.Meta   { return r.meta }
 
 // Selection returns how the selected meta was derived.
 func (r *ImmutableReader) Selection() MetaSelection { return r.selection }

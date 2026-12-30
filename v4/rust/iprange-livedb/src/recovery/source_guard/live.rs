@@ -277,6 +277,17 @@ fn prepare_claim(
     if (candidate.is_some() && meta != initial) || meta.database_id != sidecar.header.database_id {
         return Err(Error::RecoveryCandidateChanged);
     }
+    let selected = database_file::bootstrap_headers_faultable(file, OpenMode::LiveReader)?;
+    if selected.meta != meta {
+        return Err(Error::RecoveryCandidateChanged);
+    }
+    crate::close_proof::verify_live(
+        file,
+        identity,
+        sidecar,
+        selected.selected_meta_page,
+        cancellation,
+    )?;
     sidecar
         .scan_at_most_cancellable(meta.txn_id, cancellation)
         .map_err(live_coordination)?;
@@ -342,6 +353,7 @@ fn bind_candidate(
 ) -> Result<MetaV4> {
     crate::live_namespace::verify_path(path, identity).map_err(candidate_changed)?;
     let classified = read_classified(file, cancellation)?;
+
     if classified.order == GenerationOrder::Unproven {
         return Err(Error::RecoveryCandidateChanged);
     }
@@ -364,7 +376,7 @@ fn bind_current(
 ) -> Result<MetaV4> {
     crate::live_namespace::verify_path(path, identity).map_err(live_coordination)?;
     cancellation.check()?;
-    let meta = database_file::bootstrap_file(file, OpenMode::LiveReader)?.meta;
+    let meta = database_file::bootstrap_headers_faultable(file, OpenMode::LiveReader)?.meta;
     crate::live_cleanup::require_main_available(path, identity, meta.database_id)?;
     crate::live_namespace::verify_path(path, identity).map_err(live_coordination)?;
     Ok(meta)

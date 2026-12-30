@@ -169,6 +169,7 @@ func TestMixedLiveRustChild(t *testing.T) {
 		createDirectLive(t, main)
 		w := openWriter(t, main)
 		commitDirect(t, w, 10, 30, 1) // generation 2
+		w = openWriter(t, main)
 		commitDirect(t, w, 12, 18, 2) // generation 3
 		closeWriter(t, w)
 		cmd := runRustChild(binary, main, "reader")
@@ -183,6 +184,7 @@ func TestMixedLiveRustChild(t *testing.T) {
 		createDirectLive(t, main)
 		w := openWriter(t, main)
 		commitDirect(t, w, 10, 30, 1)
+		w = openWriter(t, main)
 		// The Go writer stays open: the Rust child must be excluded.
 		cmd := runRustChild(binary, main, "exclusion")
 		cmd.Stdout = os.Stderr
@@ -197,6 +199,7 @@ func TestMixedLiveRustChild(t *testing.T) {
 		createDirectLive(t, main)
 		w := openWriter(t, main)
 		commitDirect(t, w, 10, 30, 1) // generation 2, pinned by the child
+		w = openWriter(t, main)
 		cmd := runRustChild(binary, main, "pinned")
 		stdin, err := cmd.StdinPipe()
 		if err != nil {
@@ -230,6 +233,7 @@ func TestMixedLiveRustChild(t *testing.T) {
 			t.Fatal("rust pinned child never became ready")
 		}
 		commitDirect(t, w, 12, 18, 2) // generation 3 retires generation 2
+		w = openWriter(t, main)
 		result, err := w.Reclaim(10, 10_000, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -241,6 +245,7 @@ func TestMixedLiveRustChild(t *testing.T) {
 		// pinned: the stale-slot reservation must survive repeated
 		// sidecar replacements in the foreign language.
 		commitDirect(t, w, 20, 40, 3)
+		w = openWriter(t, main)
 		result, err = w.Reclaim(10, 10_000, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -259,30 +264,23 @@ func TestMixedLiveRustChild(t *testing.T) {
 		closeWriter(t, w)
 	})
 	t.Run("sidecar", func(t *testing.T) {
-		// The external reader sidecar is a full replacement on every
-		// commit (one header page plus capacity 16-byte slots: 4160
-		// bytes at capacity 4), never an append; the Rust child must
-		// read the newest generation after the Go parent replaced the
-		// sidecar twice.
 		main := liveGenPath(t, "go-parent-sidecar")
 		createDirectLive(t, main)
 		w := openWriter(t, main)
 		commitDirect(t, w, 10, 30, 1) // generation 2
+		w = openWriter(t, main)
 		sidecar := func() []byte {
 			bytes, err := os.ReadFile(main + ".readers")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(bytes) != 4160 {
-				t.Fatalf("sidecar length = %d, want 4160 (capacity 4 slots)", len(bytes))
+			if len(bytes) != 4192 {
+				t.Fatalf("sidecar length = %d, want 4192 (capacity 4 slots)", len(bytes))
 			}
-			return bytes
+			return bytes[4096:4160]
 		}
 		first := sidecar()
-		// A held reader slot makes the replacement visible: the slot
-		// table must record the reader across the commit, so the
-		// sidecar content changes while its canonical length stays
-		// fixed (replaced, never appended).
+		// A new completion record must not mask missing reader registration.
 		r, err := OpenLiveReader(main, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -290,7 +288,7 @@ func TestMixedLiveRustChild(t *testing.T) {
 		commitDirect(t, w, 12, 18, 2) // generation 3
 		second := sidecar()
 		if bytes.Equal(first, second) {
-			t.Fatal("sidecar identical across replacement commits; want a replaced file")
+			t.Fatal("missing pinned reader slot")
 		}
 		if _, err := r.Close(); err != nil {
 			t.Fatal(err)
@@ -307,7 +305,8 @@ func TestMixedLiveRustChild(t *testing.T) {
 		main := liveGenPath(t, "go-parent-resolve")
 		createDirectLive(t, main)
 		w := openWriter(t, main)
-		commitOneLive(t, w, 7)              // generation 2
+		commitOneLive(t, w, 7) // generation 2
+		w = openWriter(t, main)
 		committed := commitOneLive(t, w, 8) // generation 3
 		closeWriter(t, w)
 		// Classify the canonical attempt set with this SDK first; the
@@ -431,6 +430,30 @@ func TestMixedLiveGoChild(t *testing.T) {
 		t.Fatal("mixed_live child: missing DB env")
 	}
 	switch os.Getenv(mixedLiveModeEnv) {
+	case "owner-counts":
+		installWorkerForTest(t)
+		result, failure := Validate(dbPath, ValidationModeLiveCurrent, HeapOnly(1<<20, 2), nil, SinkFunc(func(f *ValidationFinding) (ValidationSinkControl, error) {
+			t.Errorf("unexpected finding %v", f)
+			return SinkContinue, nil
+		}))
+		if failure != nil || result == nil || !result.Valid {
+			t.Fatalf("validate %v %v", result, failure)
+		}
+		w := openTestGeneration(t, dbPath)
+		tx, err := w.BeginMembershipTransaction(NewCancellationToken())
+		if err != nil {
+			t.Fatal(err)
+		}
+		feed, err := tx.EnsureFeed(feedName(t, "alpha"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed, err := tx.ApplyFeedV4(30, 30, feed, MembershipUnion); err != nil || !changed {
+			t.Fatal(changed, err)
+		}
+		if result, err := tx.Commit(); err != nil || result.Status != CommitCommitted {
+			t.Fatal(result, err)
+		}
 	case "reader":
 		r, err := OpenLiveReader(dbPath, nil)
 		if err != nil {
@@ -508,6 +531,7 @@ func TestMixedLiveGoChild(t *testing.T) {
 		// identical set: the two SDKs must agree.
 		w := openWriter(t, dbPath)
 		commitOneLive(t, w, 5)
+		w = openWriter(t, dbPath)
 		committed := commitOneLive(t, w, 6)
 		closeWriter(t, w)
 		resolved, err := ResolveCommit(dbPath, committed, CommitResolutionModeLive, nil)

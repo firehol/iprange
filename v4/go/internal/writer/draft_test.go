@@ -724,3 +724,69 @@ func TestPrivateBudgetChargesEveryNewClaim(t *testing.T) {
 		t.Fatalf("growth = %d, want 2", draft.growthPages)
 	}
 }
+
+func TestReserveNeverGrowsOrEmptiesBitmap(t *testing.T) {
+	path := makeEmptyDBPages(t, 10)
+	draft, store, _ := openDraftStore(t, path, PageBudget{MaxPrivatePages: 1, MaxGrowthPages: 1}, [16]byte{3})
+	if err := store.finishBitmapShape(nil); err != nil {
+		t.Fatal(err)
+	}
+	if draft.meta.PageCount != 10 {
+		t.Fatal("empty reserve grew file")
+	}
+	for _, page := range []uint32{5, 6, 7} {
+		if err := store.freeOne(page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.finishBitmapShape(nil); err != nil {
+		t.Fatal(err)
+	}
+	if draft.meta.PageCount != 11 || draft.meta.AllocatorReserve != [4]uint32{5, 6} {
+		t.Fatalf("unexpected reserve %v at %d", draft.meta.AllocatorReserve, draft.meta.PageCount)
+	}
+}
+
+func TestAllocationUsesLowestReserveBeforeGrowth(t *testing.T) {
+	path := makeEmptyDBPages(t, 10)
+	draft, store, _ := openDraftStore(t, path, PageBudget{MaxPrivatePages: 2}, [16]byte{3})
+	draft.meta.AllocatorReserve = [4]uint32{8, 0, 5, 0}
+	for _, want := range []uint32{5, 8} {
+		got, err := store.Allocate()
+		if err != nil || got != want {
+			t.Fatalf("allocation %d, %v, want %d", got, err, want)
+		}
+	}
+	if draft.meta.PageCount != 10 || draft.meta.AllocatorReserve != [4]uint32{} {
+		t.Fatal("reserve accounting")
+	}
+}
+
+func TestFreeResetsRunSearch(t *testing.T) {
+	_, s, _ := openDraftStore(t, makeEmptyDBPages(t, 100), PageBudget{MaxPrivatePages: 32, MaxGrowthPages: 32}, [16]byte{3})
+	for _, bit := range []uint32{12, 63, 64, 65} {
+		if err := s.freeOne(bit); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := s.Allocate(); err != nil || got != 63 {
+		t.Fatalf("got %d %v", got, err)
+	}
+	if err := s.freeOne(13); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Allocate(); err != nil || got != 12 {
+		t.Fatalf("got %d %v", got, err)
+	}
+}
+
+func TestBitmapBirthCannotAuthorizePrivateMutation(t *testing.T) {
+	draft, s, _ := openDraftStore(t, makeEmptyDBPages(t, 100), PageBudget{MaxPrivatePages: 32, MaxGrowthPages: 32}, [16]byte{3})
+	if err := s.freeOne(12); err != nil {
+		t.Fatal(err)
+	}
+	draft.dirtyHead = 0
+	if _, err := s.Allocate(); err == nil {
+		t.Fatal("unowned bitmap accepted")
+	}
+}

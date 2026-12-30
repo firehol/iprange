@@ -82,11 +82,11 @@ fn create_membership(path: &FsPath, feeds: &[(&str, &[(u32, u32)])]) {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
-    let mut writer = LiveWriter::open(path, transaction_budget(), &cancellation).unwrap();
     for &(name, ranges) in feeds {
+        let mut writer = LiveWriter::open(path, transaction_budget(), &cancellation).unwrap();
         let ranges = ranges
             .iter()
             .map(|&(from, to)| AddressRange {
@@ -104,8 +104,8 @@ fn create_membership(path: &FsPath, feeds: &[(&str, &[(u32, u32)])]) {
             }
             FinishedWorkflow::NoChange(_) => panic!("new feed did not change catalog"),
         }
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 }
 
 fn abi_path(path: &FsPath) -> Path {

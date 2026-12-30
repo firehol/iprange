@@ -130,8 +130,8 @@ fn run_seed(seed_index: usize, seed: u64) {
         ValueTag::new(b"enrichment").unwrap(),
         8,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
 
     let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
@@ -143,6 +143,7 @@ fn run_seed(seed_index: usize, seed: u64) {
     let mut random = Random(seed);
     for round in 0..ROUNDS {
         let mut draft = committed;
+        let mut writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
         let mut transaction = writer.begin_structured_transaction(&cancellation).unwrap();
         let feeds = transaction_feeds(&mut transaction);
         let mut structures = [None; PROFILES.len() + 1];
@@ -213,8 +214,8 @@ fn run_seed(seed_index: usize, seed: u64) {
 
         assert_database(&files.main, &committed, seed, round);
         validate_clean(&files.main, seed, round);
+        writer.close().unwrap();
     }
-    writer.close().unwrap();
 }
 
 fn create_feeds(writer: &mut LiveWriter, cancellation: &CancellationToken) {

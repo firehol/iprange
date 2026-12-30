@@ -97,8 +97,7 @@ fn recovery_follows_the_source_sidecar_end_to_end() {
     {
         let mode = fs::metadata(&destination).unwrap().permissions().mode() & 0o777;
         assert_eq!(
-            mode,
-            0o600,
+            mode, 0o600,
             "protected source recovered to mode {mode:o}, want 0600 end to end"
         );
     }
@@ -173,8 +172,7 @@ fn recovery_follows_the_source_sidecar_end_to_end() {
         );
         unsafe { test_umask(widening_mask) };
         let widened_result = widened_result.unwrap();
-        let widened_mode =
-            fs::metadata(&widened).unwrap().permissions().mode() & 0o777;
+        let widened_mode = fs::metadata(&widened).unwrap().permissions().mode() & 0o777;
         assert_eq!(
             widened_mode, 0o640,
             "unprotected recovery mode under umask 027 is {widened_mode:o}, want the exact default 0640 (a widened owner floor would produce 0666 and fail this arm)"
@@ -185,7 +183,9 @@ fn recovery_follows_the_source_sidecar_end_to_end() {
         );
     }
     #[cfg(unix)]
-    unsafe { test_umask(mask) };
+    unsafe {
+        test_umask(mask)
+    };
 
     let _ = fs::remove_dir_all(&directory);
     match previous {
@@ -220,14 +220,15 @@ fn recovery_follows_the_source_with_the_switch_on() {
     {
         let mode = fs::metadata(&destination).unwrap().permissions().mode() & 0o777;
         assert_ne!(
-            mode,
-            0o600,
+            mode, 0o600,
             "switch-on worker forced 0600 on an unprotected source: the recorded facts must win"
         );
     }
 
     #[cfg(unix)]
-    unsafe { test_umask(mask) };
+    unsafe {
+        test_umask(mask)
+    };
     let _ = fs::remove_dir_all(&directory);
     match previous {
         Some(value) => std::env::set_var("IPRANGE_CREATOR_ONLY", value),
@@ -292,7 +293,9 @@ fn recovery_survives_a_hostile_umask() {
     // panic, so a failure cannot leak the hostile window into whichever
     // test runs next (the Go twin restores first for the same reason).
     #[cfg(unix)]
-    unsafe { test_umask(mask) };
+    unsafe {
+        test_umask(mask)
+    };
     let _ = fs::remove_dir_all(&directory);
     match previous {
         Some(value) => std::env::set_var("IPRANGE_CREATOR_ONLY", value),

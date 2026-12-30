@@ -89,6 +89,7 @@ func TestCommitResultAndLiveResolutionReportExactFacts(t *testing.T) {
 	if !committed.Cleanup.Empty() {
 		t.Fatal("committed result carries cleanup artifacts")
 	}
+	w = openTestGeneration(t, main)
 	if _, err := ResolveCommit(main, committed, CommitResolutionModeLive, nil); lifecycleCode(err) != ErrorWriterBusy {
 		t.Fatalf("live resolution while the writer is open = %v, want WriterBusy", err)
 	}
@@ -137,6 +138,7 @@ func TestLaterGenerationsDoNotInventAnOldCommitOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := commitOneLive(t, w, 7)
+	w = openTestGeneration(t, main)
 	commitOneLive(t, w, 8)
 	if _, err := w.Close(); err != nil {
 		t.Fatal(err)

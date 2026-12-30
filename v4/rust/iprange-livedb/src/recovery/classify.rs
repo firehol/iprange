@@ -22,6 +22,12 @@ impl ClassifiedMetas {
         Self { states, order }
     }
 
+    pub(crate) fn invalidate_proof(&mut self, slot: u8) {
+        if let Some(state) = &mut self.states[usize::from(slot)] {
+            state.recovery = Err(MetaProblem::Checksum);
+        }
+    }
+
     pub(crate) fn current_recovery_meta(&self) -> Option<MetaV4> {
         let GenerationOrder::Proven { current, .. } = self.order else {
             return None;
@@ -135,6 +141,9 @@ fn classify_order(states: &[Option<RecoveryMetaState>; 2]) -> GenerationOrder {
         return GenerationOrder::Unproven;
     }
     if meta0.txn_id == meta1.txn_id {
+        if state0.proof != state1.proof {
+            return GenerationOrder::Unproven;
+        }
         return equal_order(meta0, meta1);
     }
     adjacent_order(meta0, meta1)

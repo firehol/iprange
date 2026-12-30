@@ -172,11 +172,7 @@ impl Directory {
         self.identity
     }
 
-    pub(crate) fn create_with_mode(
-        &self,
-        name: &Name,
-        mode: u32,
-    ) -> Result<File, NamespaceError> {
+    pub(crate) fn create_with_mode(&self, name: &Name, mode: u32) -> Result<File, NamespaceError> {
         if mode == 0o600 {
             let profile = security::Profile::capture()?;
             return self.create(name, &profile);
@@ -184,10 +180,7 @@ impl Directory {
         self.create_unprotected(name)
     }
 
-    pub(crate) fn create_unprotected(
-        &self,
-        name: &Name,
-    ) -> Result<File, NamespaceError> {
+    pub(crate) fn create_unprotected(&self, name: &Name) -> Result<File, NamespaceError> {
         self.check_creator()?;
         self.require_name_lengths(&[name])?;
         let path = self.entry_path(name)?;

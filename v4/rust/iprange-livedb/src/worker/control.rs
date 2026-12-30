@@ -951,7 +951,10 @@ mod mode_tests {
             Some(value) => std::env::set_var("IPRANGE_CREATOR_ONLY", value),
             None => std::env::remove_var("IPRANGE_CREATOR_ONLY"),
         }
-        assert_eq!(on_mode, 0o600, "switch-on control file mode {on_mode:o}, want 0600 under umask 0");
+        assert_eq!(
+            on_mode, 0o600,
+            "switch-on control file mode {on_mode:o}, want 0600 under umask 0"
+        );
         assert_eq!(off_mode, 0o666, "switch-off control file mode {off_mode:o}, want the 0666 process default under umask 0");
 
         // The widening window (parity round 11): under umask 0 the

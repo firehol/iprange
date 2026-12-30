@@ -15,9 +15,9 @@
 //! log to a same-directory private file and publishes it only after the
 //! commit is factually known to have committed (iprange-jsonrpc-v1.md).
 
+use std::fmt::Write as _;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
@@ -25,12 +25,12 @@ use iprange_livedb::error::Error;
 use iprange_livedb::publication::PublicationPolicy;
 use iprange_livedb::{
     initialize_live, reset_live_coordination, resolve_commit, resolve_create_live,
-    resolve_interrupted_live_transition, resolve_live_transition, AddressFamily,
-    CancellationToken, CommitResolution, CommitResolutionMode, CommitResolutionResult,
-    CommitDurability, CommitResult, DirectRange, FeedName, FeedRangeSourceV4, FeedRangeSourceV6,
-    FinishedWorkflow, FirstSeenRemoval, FirstSeenRemovalSink, ImmutableReader, Ipv4Key, Ipv6Key,
-    LiveCoordinationLocation, LiveReader, LiveResidueKind, LiveResidueResult, LiveResidueStatus,
-    LiveResetPolicy, LiveTransitionOperation, LiveTransitionResolutionMode, LiveTransitionResult,
+    resolve_interrupted_live_transition, resolve_live_transition, AddressFamily, CancellationToken,
+    CommitDurability, CommitResolution, CommitResolutionMode, CommitResolutionResult, CommitResult,
+    DirectRange, FeedName, FeedRangeSourceV4, FeedRangeSourceV6, FinishedWorkflow,
+    FirstSeenRemoval, FirstSeenRemovalSink, ImmutableReader, Ipv4Key, Ipv6Key,
+    LiveCoordinationLocation, LiveReader, LiveResetPolicy, LiveResidueKind, LiveResidueResult,
+    LiveResidueStatus, LiveTransitionOperation, LiveTransitionResolutionMode, LiveTransitionResult,
     LiveTransitionStatus, LiveWriter, LocalFileRelation, RangeSource,
 };
 use serde_json::{json, Value};
@@ -42,9 +42,9 @@ use super::super::state::ReaderValue;
 use super::convert;
 use super::lifecycle;
 use super::lifecycle::durability_outcome;
-use super::workflow::workflow_report;
 use super::lifecycle_live;
 use super::reader;
+use super::workflow::workflow_report;
 
 const CSV_BATCH_CAPACITY: usize = 256;
 
@@ -197,7 +197,11 @@ fn publisher_value(
             Ok(close) => lifecycle::close_result(&close)?,
             Err(error) => return Err(lifecycle::sdk_error(&error, "not_started")),
         };
-        let metadata_change = if metadata_changed { "changed" } else { "unchanged" };
+        let metadata_change = if metadata_changed {
+            "changed"
+        } else {
+            "unchanged"
+        };
         let mut details = json!({
             "report": report,
             "metadata_logical_change": metadata_change,
@@ -239,7 +243,11 @@ fn publisher_value(
         if close_failed {
             return Err(HandlerError {
                 code: "io",
-                outcome: if commit.is_some() { "committed" } else { "not_started" },
+                outcome: if commit.is_some() {
+                    "committed"
+                } else {
+                    "not_started"
+                },
                 message: "live writer close is incomplete".into(),
                 details: Some(details),
             });
@@ -296,8 +304,10 @@ pub fn validate_create_resolve(params: &Value) -> Result<(), String> {
 }
 
 pub fn validate_live_transition_resolve(params: &Value) -> Result<(), String> {
-    let object =
-        reader::exact_object(params, &["path", "live_transition_result", "resolution_mode"])?;
+    let object = reader::exact_object(
+        params,
+        &["path", "live_transition_result", "resolution_mode"],
+    )?;
     reader::validate_path(object["path"].as_str())?;
     if !object["live_transition_result"].is_object() {
         return Err("live_transition_result must be an object".into());
@@ -336,7 +346,13 @@ pub fn validate_direct_replace(params: &Value) -> Result<(), String> {
 pub fn validate_first_seen_refresh(params: &Value) -> Result<(), String> {
     let object = reader::exact_object_opt(
         params,
-        &["path", "current", "refresh_value", "metadata", "writer_budget"],
+        &[
+            "path",
+            "current",
+            "refresh_value",
+            "metadata",
+            "writer_budget",
+        ],
         &["removals_output"],
     )?;
     reader::validate_path(object["path"].as_str())?;
@@ -352,7 +368,14 @@ pub fn validate_first_seen_refresh(params: &Value) -> Result<(), String> {
 pub fn validate_last_seen_refresh(params: &Value) -> Result<(), String> {
     let object = reader::exact_object(
         params,
-        &["path", "current", "refresh_value", "cutoff", "metadata", "writer_budget"],
+        &[
+            "path",
+            "current",
+            "refresh_value",
+            "cutoff",
+            "metadata",
+            "writer_budget",
+        ],
     )?;
     reader::validate_path(object["path"].as_str())?;
     validate_current_source(&object["current"])?;
@@ -562,11 +585,11 @@ pub fn direct_replace(state: &mut SessionState, params: Value) -> Result<Value, 
     let csv_path = input["path"]
         .as_str()
         .ok_or_else(|| invalid("input.path must be a string"))?;
-    let max_line_bytes = u32_value(&input["max_line_bytes"])
-        .map_err(HandlerError::invalid_params)? as usize;
+    let max_line_bytes =
+        u32_value(&input["max_line_bytes"]).map_err(HandlerError::invalid_params)? as usize;
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
 
     let mut writer = match LiveWriter::open(path, budget, &state.token()) {
         Ok(writer) => writer,
@@ -587,7 +610,10 @@ pub fn direct_replace(state: &mut SessionState, params: Value) -> Result<Value, 
             match DirectCsvSource::<Ipv6Key>::open(csv_path, max_line_bytes, parse_ipv6) {
                 Ok(source) => source,
                 Err(failure) => {
-                    return Err(close_writer_facts(&mut writer, failure.into_handler_error()))
+                    return Err(close_writer_facts(
+                        &mut writer,
+                        failure.into_handler_error(),
+                    ))
                 }
             };
         match workflow.add_ranges_v6(&mut source) {
@@ -599,7 +625,10 @@ pub fn direct_replace(state: &mut SessionState, params: Value) -> Result<Value, 
             match DirectCsvSource::<Ipv4Key>::open(csv_path, max_line_bytes, parse_ipv4) {
                 Ok(source) => source,
                 Err(failure) => {
-                    return Err(close_writer_facts(&mut writer, failure.into_handler_error()))
+                    return Err(close_writer_facts(
+                        &mut writer,
+                        failure.into_handler_error(),
+                    ))
                 }
             };
         match workflow.add_ranges_v4(&mut source) {
@@ -638,7 +667,8 @@ pub fn first_seen_refresh(state: &mut SessionState, params: Value) -> Result<Val
     let path = required_str(object, "path")?;
     require_existing_database(Path::new(path))?;
     let (source_path, source_mode, feed) = decode_current_source(&object["current"])?;
-    let refresh_value = u32_value(&object["refresh_value"]).map_err(HandlerError::invalid_params)?;
+    let refresh_value =
+        u32_value(&object["refresh_value"]).map_err(HandlerError::invalid_params)?;
     // Validate the removal-output settings now, but create the private
     // temporary only after every fallible pre-work (source open/info,
     // writer open) has succeeded, so no early return can leak it.
@@ -647,8 +677,8 @@ pub fn first_seen_refresh(state: &mut SessionState, params: Value) -> Result<Val
         None => None,
     };
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
 
     let mut reader = open_source_reader(&source_path, &source_mode, &state.token())?;
     let family = match reader.info() {
@@ -668,7 +698,7 @@ pub fn first_seen_refresh(state: &mut SessionState, params: Value) -> Result<Val
             return Err(reader::close_on_error(
                 std::slice::from_mut(&mut reader),
                 error,
-            ))
+            ));
         }
     };
     let mut collector = match removals {
@@ -810,11 +840,12 @@ pub fn last_seen_refresh(state: &mut SessionState, params: Value) -> Result<Valu
     let path = required_str(object, "path")?;
     require_existing_database(Path::new(path))?;
     let (source_path, source_mode, feed) = decode_current_source(&object["current"])?;
-    let refresh_value = u32_value(&object["refresh_value"]).map_err(HandlerError::invalid_params)?;
+    let refresh_value =
+        u32_value(&object["refresh_value"]).map_err(HandlerError::invalid_params)?;
     let cutoff = u32_value(&object["cutoff"]).map_err(HandlerError::invalid_params)?;
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
 
     let mut reader = open_source_reader(&source_path, &source_mode, &state.token())?;
     let family = match reader.info() {
@@ -834,7 +865,7 @@ pub fn last_seen_refresh(state: &mut SessionState, params: Value) -> Result<Valu
             return Err(reader::close_on_error(
                 std::slice::from_mut(&mut reader),
                 error,
-            ))
+            ));
         }
     };
     let facts = match family {
@@ -911,9 +942,7 @@ fn run_first_seen_v4(
             Err(error) => {
                 let violation = collector.take_violation();
                 Err(match violation {
-                    Some(message) => {
-                        HandlerError::new("output_limit", "not_started", message)
-                    }
+                    Some(message) => HandlerError::new("output_limit", "not_started", message),
                     None => lifecycle::sdk_error(&error, "not_started"),
                 })
             }
@@ -975,9 +1004,7 @@ fn run_first_seen_v6(
             Err(error) => {
                 let violation = collector.take_violation();
                 Err(match violation {
-                    Some(message) => {
-                        HandlerError::new("output_limit", "not_started", message)
-                    }
+                    Some(message) => HandlerError::new("output_limit", "not_started", message),
                     None => lifecycle::sdk_error(&error, "not_started"),
                 })
             }
@@ -1370,13 +1397,22 @@ struct CsvFailure {
 
 impl CsvFailure {
     fn invalid_path(message: impl Into<String>) -> Self {
-        Self { code: "invalid_path", message: message.into() }
+        Self {
+            code: "invalid_path",
+            message: message.into(),
+        }
     }
     fn io(message: impl Into<String>) -> Self {
-        Self { code: "io", message: message.into() }
+        Self {
+            code: "io",
+            message: message.into(),
+        }
     }
     fn format(message: impl Into<String>) -> Self {
-        Self { code: "input_format", message: message.into() }
+        Self {
+            code: "input_format",
+            message: message.into(),
+        }
     }
     fn into_handler_error(self) -> HandlerError {
         HandlerError::new(self.code, "not_started", self.message)
@@ -1533,7 +1569,8 @@ where
     K: Copy + Ord,
 {
     let mut columns = line.split(',').map(str::trim);
-    let expected = || CsvFailure::format("direct CSV row must have exactly 3 columns: from,to,value");
+    let expected =
+        || CsvFailure::format("direct CSV row must have exactly 3 columns: from,to,value");
     let from_text = columns.next().ok_or_else(expected)?;
     let to_text = columns.next().ok_or_else(expected)?;
     let value_text = columns.next().ok_or_else(expected)?;
@@ -1616,14 +1653,13 @@ fn removals_settings(value: &Value) -> Result<RemovalsSettings, HandlerError> {
                 .as_str()
                 .ok_or_else(|| invalid("removals_output.path must be a string"))?,
         ),
-        policy: reader::publication_policy(output["publication_policy"].as_str())
-            .map_err(|_| HandlerError::invalid_params("removals_output.publication_policy is invalid"))?,
+        policy: reader::publication_policy(output["publication_policy"].as_str()).map_err(
+            |_| HandlerError::invalid_params("removals_output.publication_policy is invalid"),
+        )?,
         max_rows: reader::u64_string(output["result_budget"]["max_rows"].as_str())
             .map_err(HandlerError::invalid_params)?,
-        max_output_bytes: reader::u64_string(
-            output["result_budget"]["max_output_bytes"].as_str(),
-        )
-        .map_err(HandlerError::invalid_params)?,
+        max_output_bytes: reader::u64_string(output["result_budget"]["max_output_bytes"].as_str())
+            .map_err(HandlerError::invalid_params)?,
         max_open_files: output["result_budget"]["max_open_files"]
             .as_u64()
             .and_then(|parsed| u32::try_from(parsed).ok())
@@ -1674,7 +1710,10 @@ impl RemovalCollector {
                 return Err(HandlerError::new(
                     "invalid_path",
                     "not_started",
-                    format!("removal output parent is not a directory: {}", parent.display()),
+                    format!(
+                        "removal output parent is not a directory: {}",
+                        parent.display()
+                    ),
                 ))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -1688,7 +1727,10 @@ impl RemovalCollector {
                 return Err(HandlerError::new(
                     "io",
                     "not_started",
-                    format!("inspect removal output parent {}: {error}", parent.display()),
+                    format!(
+                        "inspect removal output parent {}: {error}",
+                        parent.display()
+                    ),
                 ))
             }
         }
@@ -1707,7 +1749,7 @@ impl RemovalCollector {
             rows: 0,
             bytes: 0,
             digest: Sha256::new(),
-        line: String::with_capacity(160),
+            line: String::with_capacity(160),
             violation: None,
         })
     }
@@ -1725,9 +1767,9 @@ impl RemovalCollector {
             .checked_add(line.len() as u64 + 1)
             .ok_or_else(|| self.budget_violation("byte count overflow"))?;
         if next_bytes > self.max_output_bytes {
-            return Err(self.budget_violation(&format!(
-                "byte {next_bytes} exceeds max_output_bytes"
-            )));
+            return Err(
+                self.budget_violation(&format!("byte {next_bytes} exceeds max_output_bytes"))
+            );
         }
         self.file
             .write_all(line.as_bytes())
@@ -1945,9 +1987,17 @@ impl FirstSeenRemovalSink<Ipv6Key> for RemovalCollector {
         for removal in batch {
             self.line.clear();
             self.line.push_str("{\"from\":\"");
-            let _ = write!(self.line, "{}\"", Ipv6Addr::from(removal.from.to_u128().to_be_bytes()));
+            let _ = write!(
+                self.line,
+                "{}\"",
+                Ipv6Addr::from(removal.from.to_u128().to_be_bytes())
+            );
             self.line.push_str(",\"to\":\"");
-            let _ = write!(self.line, "{}\"", Ipv6Addr::from(removal.to.to_u128().to_be_bytes()));
+            let _ = write!(
+                self.line,
+                "{}\"",
+                Ipv6Addr::from(removal.to.to_u128().to_be_bytes())
+            );
             self.line.push_str(",\"first_seen\":");
             let _ = write!(self.line, "{}", removal.first_seen);
             self.line.push_str(",\"removed_at\":");
@@ -2089,8 +2139,8 @@ mod tests {
             ValueTag::new(b"membership").unwrap(),
             1,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         let token = CancellationToken::new();
         let budget = iprange_livedb::TransactionBudget {
@@ -2161,8 +2211,8 @@ mod tests {
             ValueTag::FIRST_SEEN,
             1,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         path
     }
@@ -2199,11 +2249,8 @@ mod tests {
         let source = live_membership_with_feed("first-seen-src");
         let target = live_first_seen_target("first-seen-dst");
         let mut state = SessionState::default();
-        let result = first_seen_refresh(
-            &mut state,
-            refresh_params(&target, &source, "live"),
-        )
-        .unwrap();
+        let result =
+            first_seen_refresh(&mut state, refresh_params(&target, &source, "live")).unwrap();
         assert_eq!(result["method"], "iprange.v1.retention.first_seen.refresh");
         assert_eq!(result["source_close"]["outcome"], "closed");
         remove_live(&target);
@@ -2230,8 +2277,8 @@ mod tests {
             ValueTag::LAST_SEEN,
             1,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         let mut state = SessionState::default();
         let params = serde_json::json!({
@@ -2534,7 +2581,8 @@ mod tests {
                 },
             }))
             .expect("valid removals settings");
-            let mut collector = RemovalCollector::new(settings, 84, false).expect("create the collector");
+            let mut collector =
+                RemovalCollector::new(settings, 84, false).expect("create the collector");
             collector
                 .write_line("{\"feed\":\"coverage\"}")
                 .expect("write one removal row");
@@ -2638,8 +2686,8 @@ mod csv_open_caller_tests {
             ValueTag::new(b"direct").unwrap(),
             1,
             &iprange_livedb::CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .expect("create the live direct database for the CSV arm pin");
         path
     }
@@ -2668,42 +2716,37 @@ mod csv_open_caller_tests {
         let writer_turn = std::sync::Arc::new(std::sync::Mutex::new(()));
         let content: &'static [u8] = b"bogus,not,a,header\n";
         let arm = std::sync::Arc::new(move |input: PathBuf| {
-                let params = json!({
-                    "path": database.display().to_string(),
-                    "input": {
-                        "path": input.display().to_string(),
-                        "max_line_bytes": 1048576
-                    },
-                    "metadata": {"mode": "keep"},
-                    "writer_budget": {
-                        "max_heap_bytes": "2097152",
-                        "max_private_pages": "10000",
-                        "max_growth_pages": "10000",
-                        "max_open_files": 2
-                    }
-                });
-                super::validate_direct_replace(&params)
-                    .expect("the fixture params must satisfy the method schema");
-                let _turn = writer_turn.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let mut state = SessionState::default();
-                let answer = super::direct_replace(&mut state, params)
-                    .err()
-                    .map(|error| (error.code.to_owned(), error.message));
-                drop(_turn);
-                answer
+            let params = json!({
+                "path": database.display().to_string(),
+                "input": {
+                    "path": input.display().to_string(),
+                    "max_line_bytes": 1048576
+                },
+                "metadata": {"mode": "keep"},
+                "writer_budget": {
+                    "max_heap_bytes": "2097152",
+                    "max_private_pages": "10000",
+                    "max_growth_pages": "10000",
+                    "max_open_files": 2
+                }
             });
+            super::validate_direct_replace(&params)
+                .expect("the fixture params must satisfy the method schema");
+            let _turn = writer_turn
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = SessionState::default();
+            let answer = super::direct_replace(&mut state, params)
+                .err()
+                .map(|error| (error.code.to_owned(), error.message));
+            drop(_turn);
+            answer
+        });
         pin_support::assert_control(
             "direct CSV input",
             &pin_support::control("csv-arm-control", content, &arm),
         );
-        let report = pin_support::swap_race(
-            "csv-arm",
-            content,
-            &rule,
-            ATTEMPTS,
-            CONCURRENCY,
-            arm,
-        );
+        let report = pin_support::swap_race("csv-arm", content, &rule, ATTEMPTS, CONCURRENCY, arm);
         remove_live(&target);
         pin_support::assert_race("direct CSV input", &report, ATTEMPTS);
     }

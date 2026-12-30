@@ -35,6 +35,9 @@ impl WriterCore {
                 "committed generation changed before abort cleanup",
             ));
         }
+        if selected.meta != self.base.meta {
+            crate::close_proof::verify_file(self.mapping.file(), &self.mapping, &selected)?;
+        }
         Ok(ClosePlan { selected })
     }
 

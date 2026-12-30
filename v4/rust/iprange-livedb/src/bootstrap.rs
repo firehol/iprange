@@ -2,8 +2,7 @@
 
 use crate::contract::{
     meta_checksum_valid, meta_fixed_values_valid, meta_magic_valid, meta_reserved_zero,
-    AddressFamily, MetaV4, ValueKind, MAX_METADATA_UNCOMPRESSED, MAX_PAGE_COUNT, META_SIZE,
-    PAGE_SIZE,
+    AddressFamily, MetaV4, ValueKind, MAX_METADATA_UNCOMPRESSED, MAX_PAGE_COUNT, PAGE_SIZE,
 };
 use crate::mapping::ByteSource;
 
@@ -579,7 +578,7 @@ fn select_pair<S: ByteSource>(
     meta1: MetaV4,
 ) -> Result<(MetaV4, MetaSelection, u8), BootstrapError> {
     if meta0.txn_id == meta1.txn_id {
-        if !page0.same(page1, 0, META_SIZE as usize) {
+        if !page0.same(page1, 0, PAGE_SIZE) {
             return Err(BootstrapError::EqualTransactionDisagreement);
         }
         let selected = (meta0.txn_id & 1) as u8;

@@ -158,13 +158,23 @@ func validateMembershipRecord(ctx *context, pageNumber uint32, cell []byte, feed
 			return err
 		}
 	}
+	actual := record.Refcount
+	if value := ctx.counts.Get(record.ID); value != 0 {
+		ctx.matchedCounts++
+		if actual == value {
+			if err := membershipRefcountFinding(ctx, &pageNumber); err != nil {
+				return err
+			}
+		}
+		actual = value
+	}
 	if record.Refcount == 0 {
 		pageCopy := pageNumber
 		if err := membershipRefcountFinding(ctx, &pageCopy); err != nil {
 			return err
 		}
 	}
-	result, err := ctx.defineMembership(record.ID, record.Refcount, record.WordCount, record.Digest)
+	result, err := ctx.defineMembership(record.ID, actual, record.WordCount, record.Digest)
 	if err != nil {
 		return err
 	}
@@ -378,6 +388,11 @@ func compareMembershipWords(ctx *context, left, right reader.MembershipView, wor
 // defined count, the used-bitmap bits, and the exact id limit against
 // the maximum observed id).
 func finishMembership(ctx *context, dictionaryRecords, usedBits uint64, maximumID uint32) error {
+	if ctx.matchedCounts != ctx.counts.Len() {
+		if err := membershipRefcountFinding(ctx, nil); err != nil {
+			return err
+		}
+	}
 	defined, err := validateMembershipSlots(ctx)
 	if err != nil {
 		return err

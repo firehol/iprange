@@ -194,6 +194,14 @@ func sweepImmutable(source *ImmutableSource, path string, budget *ValidationBudg
 	// chaining (no hook in library processes: the Probe runs the
 	// sweep directly).
 	scanErr := whole.Probe(mapping.RoleSource, func() error {
+		p, err := whole.Page(uint32(res.SelectedMetaPage))
+		if err != nil {
+			return err
+		}
+		if err = ctx.counts.Read(p); err != nil {
+			return err
+		}
+
 		if err := ctx.reserveAllocatorPages(); err != nil {
 			return err
 		}
@@ -201,6 +209,9 @@ func sweepImmutable(source *ImmutableSource, path string, budget *ValidationBudg
 	})
 	verification := source.Verify()
 	progress := ctx.finish()
+	if scanErr == nil && progress.FindingCount == 0 {
+		scanErr = whole.VerifyClose(res.SelectedMetaPage, check)
+	}
 	if scanErr != nil {
 		return nil, failureOf(sourceCloseFold(source, scanErr), &progress)
 	}
@@ -258,7 +269,7 @@ func validateSelected(ctx *context) error {
 // owns the file, the recovery identity checks, and the terminal
 // verification; a mapping or context failure returns the empty
 // progress exactly like the Rust failure arms.
-func SweepSelected(file *os.File, meta format.Meta, budget *ValidationBudget, check func() error, sink ValidationSink) (ValidationProgress, error) {
+func SweepSelected(file *os.File, slot uint8, meta format.Meta, budget *ValidationBudget, check func() error, sink ValidationSink) (ValidationProgress, error) {
 	if meta.PageCount > ^uint64(0)/format.PageSize {
 		return ValidationProgress{}, &format.Error{Code: format.CodeArithmeticOverflow, Detail: "validation mapping length"}
 	}
@@ -281,6 +292,14 @@ func SweepSelected(file *os.File, meta format.Meta, budget *ValidationBudget, ch
 	// sweep runs inside the armed Source probe of the whole-source
 	// mapping.
 	scanErr := whole.Probe(mapping.RoleSource, func() error {
+		p, err := whole.Page(uint32(slot))
+		if err != nil {
+			return err
+		}
+		if err = ctx.counts.Read(p); err != nil {
+			return err
+		}
+
 		if err := ctx.reserveAllocatorPages(); err != nil {
 			return err
 		}

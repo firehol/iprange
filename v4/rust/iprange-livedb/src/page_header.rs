@@ -7,6 +7,8 @@ use crate::page_io::PageSink;
 
 pub(crate) const SIZE: usize = 32;
 const MAGIC: usize = 0;
+pub(crate) const LINKED: &[u8; 4] = b"IP4L";
+const LINKED_WORD: u32 = u32::from_le_bytes(*LINKED);
 const MAGIC_WORD: u32 = u32::from_le_bytes(PAGE_MAGIC);
 pub(crate) const TYPE: usize = 4;
 pub(crate) const FLAGS: usize = 5;
@@ -60,13 +62,14 @@ pub(crate) fn common_problem<S: ByteSource>(page: S, selected_txn: u64) -> Optio
 
 pub(crate) fn common_valid<S: ByteSource>(page: S) -> bool {
     page.len() == PAGE_SIZE
-        && has_magic(page)
-        && page.byte(FLAGS) == Some(0)
-        && u16_le(page, HEADER_BYTES) == SIZE as u16
+        && (page.equals(0, LINKED)
+            || (u32_source(page, MAGIC) == Some(MAGIC_WORD)
+                && page.byte(FLAGS) == Some(0)
+                && u16_le(page, HEADER_BYTES) == SIZE as u16))
 }
 
 pub(crate) fn has_magic<S: ByteSource>(page: S) -> bool {
-    u32_source(page, MAGIC) == Some(MAGIC_WORD)
+    matches!(u32_source(page, MAGIC), Some(MAGIC_WORD | LINKED_WORD))
 }
 
 pub(crate) fn owned_by<S: ByteSource>(page: S, txn: u64) -> bool {
@@ -95,7 +98,11 @@ pub(crate) fn item_count<S: ByteSource>(page: S) -> usize {
 }
 
 pub(crate) fn level<S: ByteSource>(page: S) -> u16 {
-    u16_le(page, LEVEL)
+    if page.equals(0, LINKED) {
+        u16::from(page.byte(LEVEL).unwrap_or_default())
+    } else {
+        u16_le(page, LEVEL)
+    }
 }
 
 pub(crate) fn lower<S: ByteSource>(page: S) -> usize {

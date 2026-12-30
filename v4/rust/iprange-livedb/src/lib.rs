@@ -18,6 +18,7 @@ mod bootstrap;
 pub mod c_abi_support;
 mod cancellation;
 pub mod cardinality;
+mod close_proof;
 mod commit_resolution;
 mod contract;
 #[path = "checksum.rs"]
@@ -28,6 +29,7 @@ mod draft_store;
 #[path = "sdk_error.rs"]
 pub mod error;
 pub mod file_identity;
+mod owner_counts;
 pub use file_identity::identity;
 pub use live_sidecar::source_creator_only;
 pub use path::sidecar_path;
@@ -147,7 +149,10 @@ pub use publication::{
     PublicationResidueInspection, PublicationResidueMain, PublicationResidueMainContent,
     PublicationResidueRemoval, PublicationResolutionMode, PublicationStatus,
 };
-pub use range_cursor::{DirectCursorV4, DirectCursorV6, DirectRange, RangeDirection};
+pub use range_cursor::{
+    DirectCursorV4, DirectCursorV6, DirectRange, MembershipCursorV4, MembershipCursorV6,
+    MembershipRange, RangeDirection,
+};
 pub use snapshot::{
     snapshot_to, SnapshotBudget, SnapshotOutcome, SnapshotPreparationFailure,
     SnapshotPublicationPolicy, SnapshotResult, SnapshotSourceMode,
@@ -184,3 +189,6 @@ pub use immutable_map::{
     create_immutable_membership_v4, create_immutable_membership_v6, ImmutableMembershipRange,
     ImmutableMembershipSource,
 };
+
+#[cfg(target_os = "linux")]
+pub use live_lifecycle::registry::relocate_live_registration;

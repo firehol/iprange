@@ -94,10 +94,14 @@ fn refresh_page<S: Store>(
     kind: Kind,
     retired: &mut RetiredPages,
 ) -> Result<u32> {
-    let (private, header) = touch(store, page_number, kind, level, base, limit, retired)?;
     if level == 0 {
-        return Ok(private);
+        // Only branch summaries depend on the new upper bound.
+        return store.inspect_page(page_number, |page| {
+            super::parse(page, store.target_txn(), kind, Some(level), base, limit)?;
+            Ok(page_number)
+        });
     }
+    let (private, header) = touch(store, page_number, kind, level, base, limit, retired)?;
     let span = coverage(level - 1)?;
     for index in 0..BRANCH_CHILDREN {
         refresh_child(

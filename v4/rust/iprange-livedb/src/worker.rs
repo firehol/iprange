@@ -43,7 +43,6 @@ pub(crate) fn availability() -> crate::validation::WorkerAvailability {
     }
 }
 
-
 const EXIT_USAGE: i32 = 64;
 const EXIT_PROTOCOL: i32 = 65;
 

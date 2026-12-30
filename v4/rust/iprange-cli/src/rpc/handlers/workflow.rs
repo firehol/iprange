@@ -62,12 +62,10 @@ pub(crate) fn publish_changed<D: CommitDraft>(
             Ok(false) => "unchanged",
             Err(error) => return Err(lifecycle::sdk_error(&error, "not_started")),
         },
-        lifecycle::MetadataValue::Replace(bytes) => {
-            match draft.set_metadata(bytes) {
-                Ok(_) => "changed",
-                Err(error) => return Err(lifecycle::sdk_error(&error, "not_started")),
-            }
-        }
+        lifecycle::MetadataValue::Replace(bytes) => match draft.set_metadata(bytes) {
+            Ok(_) => "changed",
+            Err(error) => return Err(lifecycle::sdk_error(&error, "not_started")),
+        },
     };
     Ok((metadata_logical_change, Some(draft.commit())))
 }
@@ -233,7 +231,6 @@ fn merge_writer_facts(
     error.details = Some(details);
     error
 }
-
 
 pub(crate) fn workflow_kind(value: WorkflowKind) -> &'static str {
     match value {

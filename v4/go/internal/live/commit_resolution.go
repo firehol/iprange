@@ -362,6 +362,9 @@ func classifyCommit(file *os.File, attempt *LiveCommitResult) (commitClassificat
 	if err != nil {
 		return commitClassification{}, err
 	}
+	if err := mapping.VerifyFileClose(file, selected.SelectedMetaPage, nil); err != nil {
+		return commitClassification{}, err
+	}
 	return commitClassificationFrom(CommitResolution(resolution), *selected), nil
 }
 
@@ -388,6 +391,9 @@ func classifyCommitSelected(file *os.File, resolution CommitResolution) (commitC
 	}
 	selected, err := bootstrap.Open(p0, p1, physical, bootstrap.ModeWriter)
 	if err != nil {
+		return commitClassification{}, err
+	}
+	if err := mapping.VerifyFileClose(file, selected.SelectedMetaPage, nil); err != nil {
 		return commitClassification{}, err
 	}
 	return commitClassificationFrom(CommitResolution(resolution), *selected), nil

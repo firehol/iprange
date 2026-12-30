@@ -66,8 +66,8 @@ fn create(main: &Path) {
         ValueTag::new(b"asn").unwrap(),
         4,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 }
 
@@ -217,6 +217,7 @@ fn run_go_child(binary: &Path, main: &Path, mode: &str) -> GoChildRun {
         .env("IPRANGE_V4_GO_MIXED_CHILD", "1")
         .env("IPRANGE_V4_MIXED_LIVE_DB", main)
         .env("IPRANGE_V4_MIXED_LIVE_MODE", mode)
+        .env_remove("IPRANGE_V4_BUILD_ID")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -322,6 +323,7 @@ fn go_child_reads_go_and_committed_generations() {
     {
         let mut writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
         commit_gen(&mut writer, 10, 30, 1); // generation 2
+        writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
         commit_gen(&mut writer, 12, 18, 2); // generation 3
         writer.close().unwrap();
     }
@@ -346,6 +348,7 @@ fn go_child_observes_writer_exclusion() {
     create(&main);
     let mut writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     commit_gen(&mut writer, 10, 30, 1);
+    writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     // The writer stays open: the Go child must fail to open its own.
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut run = run_go_child(&binary, &main, "exclusion");
@@ -369,10 +372,12 @@ fn go_child_pins_reclamation_across_languages() {
     create(&main);
     let mut writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     commit_gen(&mut writer, 10, 30, 1); // generation 2, pinned by the child
+    writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut run = run_go_child(&binary, &main, "pinned");
     wait_ready(&mut run, deadline, "pinned");
     commit_gen(&mut writer, 12, 18, 2); // generation 3 retires generation 2
+    writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     assert!(matches!(
         writer
             .reclaim(10, 10_000, &CancellationToken::new())
@@ -383,6 +388,7 @@ fn go_child_pins_reclamation_across_languages() {
     // the stale-slot reservation must survive repeated sidecar
     // replacements in the foreign language.
     commit_gen(&mut writer, 20, 40, 3);
+    writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     assert!(matches!(
         writer
             .reclaim(10, 10_000, &CancellationToken::new())
@@ -432,31 +438,21 @@ fn go_child_reads_after_sidecar_replacement() {
     create(&main);
     let sidecar = PathBuf::from(format!("{}.readers", main.display()));
     let mut writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
-    // The external reader sidecar is a full replacement on every commit
-    // (one header page plus capacity 16-byte slots: 4160 bytes at
-    // capacity 4), never an append; the Go child must read the newest
-    // generation after the Rust parent replaced the sidecar twice.
     let sidecar_bytes = || -> Vec<u8> {
         let bytes = std::fs::read(&sidecar)
             .unwrap_or_else(|error| panic!("read {}: {error}", sidecar.display()));
-        assert_eq!(
-            bytes.len(),
-            4160,
-            "sidecar length must be 4160 (capacity 4 slots)"
-        );
-        bytes
+        assert_eq!(bytes.len(), 4192);
+        bytes[4096..4160].to_vec()
     };
     commit_gen(&mut writer, 10, 30, 1); // generation 2
+    writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     let first = sidecar_bytes();
-    // A held reader slot makes the replacement visible: the slot table
-    // must record the reader across the commit, so the sidecar content
-    // changes while its canonical length stays fixed (replaced, never
-    // appended).
+    // Compare slots independently of the changing completion record.
     let mut reader = LiveReader::open(&main, &CancellationToken::new()).unwrap();
     commit_gen(&mut writer, 12, 18, 2); // generation 3
     let second = sidecar_bytes();
     if first == second {
-        panic!("sidecar identical across replacement commits; want a replaced file");
+        panic!("missing pinned reader slot");
     }
     reader.close().unwrap();
     writer.close().unwrap();
@@ -481,6 +477,7 @@ fn go_child_resolves_cross_language() {
     create(&main);
     let mut writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     commit_gen_result(&mut writer, 10, 20, 7); // generation 2
+    writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
     let committed = commit_gen_result(&mut writer, 10, 20, 8); // generation 3
     writer.close().unwrap();
     // Classify the canonical attempt set with this SDK first.
@@ -679,6 +676,7 @@ fn mixed_live_rust_child() {
             // classify the identical set: the two SDKs must agree.
             let mut writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
             commit_gen_result(&mut writer, 15, 19, 5);
+            writer = LiveWriter::open(&main, budget(), &CancellationToken::new()).unwrap();
             let committed = commit_gen_result(&mut writer, 15, 19, 6);
             writer.close().unwrap();
             let token = CancellationToken::new();
@@ -770,4 +768,77 @@ fn mixed_live_rust_child() {
         }
         other => panic!("unknown mixed_live mode {other:?}"),
     }
+}
+
+#[test]
+fn go_updates_rust_owner_counts_and_rust_folds_them() {
+    if env::var("IPRANGE_V4_MIXED_LIVE").as_deref() != Ok("1") {
+        return;
+    }
+    let binary = go_test_binary().expect("Go child");
+    let main = unique_path("counts");
+    let cancel = CancellationToken::new();
+    create_live(
+        &main,
+        AddressFamily::Ipv4,
+        ValueKind::Membership,
+        StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        4,
+        &cancel,
+        true,
+    )
+    .unwrap();
+    let edit = |key, op| {
+        let mut w = LiveWriter::open(&main, budget(), &cancel).unwrap();
+        let mut tx = w.begin_membership_transaction(&cancel).unwrap();
+        let feed = tx
+            .ensure_feed(iprange_livedb::FeedName::new("alpha").unwrap())
+            .unwrap();
+        assert!(tx
+            .apply_feed_v4(Ipv4Key(key), Ipv4Key(key), feed, op)
+            .unwrap());
+        tx.commit().unwrap();
+        w.close().unwrap();
+    };
+    use iprange_livedb::MembershipOperation::{Difference, Union};
+    edit(10, Union);
+    edit(20, Union);
+    let mut child = run_go_child(&binary, &main, "owner-counts");
+    finish_go_child(
+        &mut child,
+        Instant::now() + Duration::from_secs(90),
+        "owner-counts",
+    );
+    let snapshot = unique_path("counts-snapshot");
+    snapshot_to(
+        &main,
+        SnapshotSourceMode::Live,
+        &snapshot,
+        SnapshotPublicationPolicy::FailIfExists,
+        &SnapshotBudget::new(32 * 1024 * 1024, 200_000, 3),
+        &cancel,
+    )
+    .unwrap();
+    use iprange_livedb::validation::*;
+    for (path, mode) in [
+        (&main, ValidationMode::LiveCurrent),
+        (&snapshot, ValidationMode::ImmutableCurrent),
+    ] {
+        let result = validate(
+            path,
+            mode,
+            &ValidationBudget::heap_only(1 << 20, 2),
+            &cancel,
+            &mut |f: &ValidationFinding| panic!("{f:?}"),
+        )
+        .unwrap();
+        assert!(result.valid);
+    }
+    for key in [20, 10, 30] {
+        edit(key, Difference);
+    }
+    cleanup(&main);
+    drop(std::fs::remove_file(&snapshot));
+    drop(std::fs::remove_file(&binary));
 }

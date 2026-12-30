@@ -154,6 +154,9 @@ func inspectImmutable(path string, check func() error) (*RecoveryCandidateInspec
 	if err != nil {
 		return nil, closeImmutable(source, err)
 	}
+	if err := verifyCandidates(source.FileHandle(), &classified, check); err != nil {
+		return nil, closeImmutable(source, err)
+	}
 	if err := requireImmutableAvailable(source, &classified); err != nil {
 		return nil, closeImmutable(source, err)
 	}
@@ -181,6 +184,9 @@ func inspectOffline(path string, check func() error) (*RecoveryCandidateInspecti
 	}
 	classified, err := readClassified(source.file, check)
 	if err != nil {
+		return nil, closeOffline(source, err)
+	}
+	if err := verifyCandidates(source.file, &classified, check); err != nil {
 		return nil, closeOffline(source, err)
 	}
 	if err := requireOfflineAvailable(source, &classified); err != nil {
@@ -300,6 +306,15 @@ func inspectLiveLocked(path string, m *mapping.Mapping, gate *live.LiveRecoveryG
 	}
 	current, err := requireLiveCurrent(&classified)
 	if err != nil {
+		return nil, err
+	}
+	if err := m.Remap(current.PageCount * format.PageSize); err != nil {
+		return nil, err
+	}
+	if err := m.VerifyClose(classified.pair.Current(), check); err != nil {
+		if e, ok := err.(*format.Error); ok && e.Code == format.CodeFormatInvalid {
+			return nil, &format.Error{Code: format.CodeLiveRecoveryCurrentGenerationUnreadable, Detail: e.Detail}
+		}
 		return nil, err
 	}
 	if current.DatabaseID != gate.DatabaseID() {
@@ -575,4 +590,24 @@ func combineErrors(primary, secondary error) error {
 		return primary
 	}
 	return secondary
+}
+
+func verifyCandidates(file *os.File, classified *classifiedMetas, check func() error) error {
+	var states [2]bootstrap.RecoveryMetaState
+	var has [2]bool
+	for slot := uint8(0); slot < 2; slot++ {
+		states[slot], has[slot] = classified.stateAt(slot)
+		if !has[slot] || !states[slot].RecoveryValid {
+			continue
+		}
+		if err := mapping.VerifyFileClose(file, slot, check); err != nil {
+			if e, ok := err.(*format.Error); ok && e.Code == format.CodeFormatInvalid {
+				states[slot].RecoveryValid = false
+				continue
+			}
+			return err
+		}
+	}
+	*classified = classifyMetas(states, has)
+	return nil
 }

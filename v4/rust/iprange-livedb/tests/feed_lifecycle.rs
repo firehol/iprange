@@ -87,8 +87,8 @@ fn rename_and_delete_preserve_other_feeds_and_reuse_the_committed_index() {
         ValueTag::new(b"membership").unwrap(),
         4,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     {
@@ -119,6 +119,7 @@ fn rename_and_delete_preserve_other_feeds_and_reuse_the_committed_index() {
             .unwrap();
         transaction.commit().unwrap();
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut old_reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     let alpha_index = old_reader.lookup_feed("alpha").unwrap().unwrap().index;
@@ -133,6 +134,7 @@ fn rename_and_delete_preserve_other_feeds_and_reuse_the_committed_index() {
         rename.commit().unwrap().durability,
         CommitDurability::Committed
     );
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut renamed_reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert!(renamed_reader.lookup_feed("alpha").unwrap().is_none());
@@ -178,6 +180,7 @@ fn rename_and_delete_preserve_other_feeds_and_reuse_the_committed_index() {
         delete.commit().unwrap().durability,
         CommitDurability::Committed
     );
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut deleted_reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert!(deleted_reader.lookup_feed("renamed").unwrap().is_none());
@@ -200,6 +203,7 @@ fn rename_and_delete_preserve_other_feeds_and_reuse_the_committed_index() {
     deleted_reader.close().unwrap();
 
     commit_created_feed(&mut writer, "reused");
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert_eq!(
         reader.lookup_feed("reused").unwrap().unwrap().index,
@@ -234,12 +238,14 @@ fn lifecycle_preconditions_and_precancellation_leave_the_writer_clean() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     commit_created_feed(&mut writer, "alpha");
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     commit_created_feed(&mut writer, "beta");
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let cancellation = CancellationToken::new();
 
     assert!(matches!(
@@ -287,11 +293,12 @@ fn lifecycle_failure_or_dropped_handle_cannot_publish_partial_state() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     commit_created_feed(&mut writer, "alpha");
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let cancellation = CancellationToken::new();
     drop(
@@ -361,8 +368,8 @@ fn deleting_a_full_ipv6_feed_handles_the_complete_address_space() {
         ValueTag::new(b"membership").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
@@ -381,6 +388,7 @@ fn deleting_a_full_ipv6_feed_handles_the_complete_address_space() {
         }
         FinishedWorkflow::NoChange(_) => panic!("feed creation cannot be a no-op"),
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     assert_eq!(
         writer
@@ -412,10 +420,16 @@ fn direct_database_rejects_named_feed_lifecycle_operations() {
         ValueTag::new(b"timestamp").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let cancellation = CancellationToken::new();
+    let mut reader = iprange_livedb::LiveReader::open(&files.main, &cancellation).unwrap();
+    assert!(matches!(
+        reader.membership_cursor_v4(iprange_livedb::RangeDirection::Forward),
+        Err(Error::WrongValueKind(_))
+    ));
+    reader.close().unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     assert!(matches!(
         writer.delete_feed(name("alpha"), &cancellation),

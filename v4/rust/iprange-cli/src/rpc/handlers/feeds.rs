@@ -8,10 +8,10 @@
 use std::path::Path;
 
 use iprange_livedb::{
-    AddressFamily, AddressRange, CancellationToken, CommitResult, Error,
-    FeedName, FeedRangeSourceV4, FeedRangeSourceV6, FinishedWorkflow, ImmutableReader, Ipv4Key,
-    Ipv6Key, LiveReader, LiveWriter, MembershipImportSource, PreparedFeedChange,
-    RangeSource, SliceSource, };
+    AddressFamily, AddressRange, CancellationToken, CommitResult, Error, FeedName,
+    FeedRangeSourceV4, FeedRangeSourceV6, FinishedWorkflow, ImmutableReader, Ipv4Key, Ipv6Key,
+    LiveReader, LiveWriter, MembershipImportSource, PreparedFeedChange, RangeSource, SliceSource,
+};
 use serde_json::{json, Value};
 
 use super::super::dispatch::HandlerError;
@@ -20,18 +20,27 @@ use super::super::state::ReaderValue;
 use super::lifecycle;
 use super::live::close_writer_facts;
 use super::reader;
-use super::workflow::{close_writer, finish_publisher, finish_writer_error, publish_changed, publish_no_change, workflow_failure, workflow_report, CommitDraft};
+use super::workflow::{
+    close_writer, finish_publisher, finish_writer_error, publish_changed, publish_no_change,
+    workflow_failure, workflow_report, CommitDraft,
+};
 
 // ---------------------------------------------------------------------------
 // Strict params validators (each maps to the frozen methods.py schema).
 // ---------------------------------------------------------------------------
 
 pub fn validate_feeds_create(params: &Value) -> Result<(), String> {
-    validate_feed_mutation(params, &["path", "feed", "current", "metadata", "writer_budget"])
+    validate_feed_mutation(
+        params,
+        &["path", "feed", "current", "metadata", "writer_budget"],
+    )
 }
 
 pub fn validate_feeds_replace(params: &Value) -> Result<(), String> {
-    validate_feed_mutation(params, &["path", "feed", "current", "metadata", "writer_budget"])
+    validate_feed_mutation(
+        params,
+        &["path", "feed", "current", "metadata", "writer_budget"],
+    )
 }
 
 pub fn validate_feeds_delete(params: &Value) -> Result<(), String> {
@@ -39,7 +48,10 @@ pub fn validate_feeds_delete(params: &Value) -> Result<(), String> {
 }
 
 pub fn validate_feeds_rename(params: &Value) -> Result<(), String> {
-    validate_feed_mutation(params, &["path", "old_feed", "new_feed", "metadata", "writer_budget"])
+    validate_feed_mutation(
+        params,
+        &["path", "old_feed", "new_feed", "metadata", "writer_budget"],
+    )
 }
 
 pub fn validate_feeds_import(params: &Value) -> Result<(), String> {
@@ -129,8 +141,8 @@ pub fn feeds_import(state: &mut SessionState, params: Value) -> Result<Value, Ha
         .ok_or_else(|| HandlerError::invalid_params("path must be a string"))?;
     require_existing_database(Path::new(path))?;
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
     let (source_path, source_mode) = source_parts(object, "source")?;
     let mut writer = match LiveWriter::open(path, budget, &state.token()) {
         Ok(writer) => writer,
@@ -156,7 +168,13 @@ pub fn feeds_import(state: &mut SessionState, params: Value) -> Result<Value, Ha
         ),
     };
     let facts = collect_workflow_facts(&mut reader, outcome, &metadata);
-    finish_workflow_facts(&mut writer, facts, &metadata, &state.token(), "iprange.v1.feeds.import")
+    finish_workflow_facts(
+        &mut writer,
+        facts,
+        &metadata,
+        &state.token(),
+        "iprange.v1.feeds.import",
+    )
 }
 
 /// Create or replace one named feed from the `current` coverage source.
@@ -174,16 +192,15 @@ fn publisher_feed_workflow(
         .ok_or_else(|| HandlerError::invalid_params("path must be a string"))?;
     require_existing_database(Path::new(path))?;
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
     let target = FeedName::new(
         object["feed"]
             .as_str()
             .ok_or_else(|| HandlerError::invalid_params("feed must be a string"))?,
     )
     .map_err(|_| HandlerError::invalid_params("feed is invalid"))?;
-    let current = reader::member_object(object, "current")
-        .map_err(HandlerError::invalid_params)?;
+    let current = reader::member_object(object, "current").map_err(HandlerError::invalid_params)?;
     let current_feed = current["feed"]
         .as_str()
         .ok_or_else(|| HandlerError::invalid_params("current.feed must be a string"))?;
@@ -223,8 +240,8 @@ fn feed_change_workflow(
         .ok_or_else(|| HandlerError::invalid_params("path must be a string"))?;
     require_existing_database(Path::new(path))?;
     let metadata = lifecycle::metadata_value(&object["metadata"])?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
     let old = FeedName::new(
         object
             .get("old_feed")
@@ -353,7 +370,10 @@ fn collect_workflow_facts(
             if let Ok(workflow) = outcome {
                 let report = workflow_report(workflow.report());
                 drop(workflow);
-                return FeedWorkflowFacts::ReaderCloseFailed { report, close_error };
+                return FeedWorkflowFacts::ReaderCloseFailed {
+                    report,
+                    close_error,
+                };
             }
             // The workflow and the reader close both failed: keep the
             // workflow error primary and merge the factual close
@@ -390,21 +410,19 @@ fn collect_workflow_facts(
                     report,
                     source_close,
                 },
-                FinishedWorkflow::Changed(prepared) => {
-                    match publish_changed(prepared, metadata) {
-                        Ok((metadata_logical_change, commit)) => FeedWorkflowFacts::Changed {
-                            report,
-                            metadata_logical_change,
-                            commit,
-                            source_close,
-                        },
-                        Err(error) => FeedWorkflowFacts::Failed {
-                            report: Some(report),
-                            error,
-                            source_close,
-                        },
-                    }
-                }
+                FinishedWorkflow::Changed(prepared) => match publish_changed(prepared, metadata) {
+                    Ok((metadata_logical_change, commit)) => FeedWorkflowFacts::Changed {
+                        report,
+                        metadata_logical_change,
+                        commit,
+                        source_close,
+                    },
+                    Err(error) => FeedWorkflowFacts::Failed {
+                        report: Some(report),
+                        error,
+                        source_close,
+                    },
+                },
             }
         }
         Err(error) => FeedWorkflowFacts::Failed {
@@ -430,9 +448,13 @@ fn finish_workflow_facts(
             source_close,
         } => {
             let outcome = match publish_no_change(writer, metadata, token) {
-                Ok((metadata_logical_change, commit)) => {
-                    finish_publisher(writer, method, Some(&report), metadata_logical_change, commit)
-                }
+                Ok((metadata_logical_change, commit)) => finish_publisher(
+                    writer,
+                    method,
+                    Some(&report),
+                    metadata_logical_change,
+                    commit,
+                ),
                 Err(error) => Err(finish_writer_error(writer, error, &report)),
             };
             with_source_close(outcome, source_close)
@@ -443,8 +465,13 @@ fn finish_workflow_facts(
             commit,
             source_close,
         } => {
-            let outcome =
-                finish_publisher(writer, method, Some(&report), metadata_logical_change, commit);
+            let outcome = finish_publisher(
+                writer,
+                method,
+                Some(&report),
+                metadata_logical_change,
+                commit,
+            );
             with_source_close(outcome, source_close)
         }
         FeedWorkflowFacts::Failed {
@@ -468,7 +495,10 @@ fn finish_workflow_facts(
                 None => Err(workflow_failure(writer, error)),
             }
         }
-        FeedWorkflowFacts::ReaderCloseFailed { report, close_error } => {
+        FeedWorkflowFacts::ReaderCloseFailed {
+            report,
+            close_error,
+        } => {
             let close = close_writer(writer).ok();
             let mut details = json!({"report": report});
             if let Some(close) = close {
@@ -478,8 +508,6 @@ fn finish_workflow_facts(
         }
     }
 }
-
-
 
 /// Everything between the completed SDK workflow and the wire result:
 /// close the ephemeral source reader, apply metadata, commit, close the
@@ -612,7 +640,9 @@ fn feed_input_v4<'a>(
         return Ok(FeedInputV4::Empty(SliceSource::new(&[])));
     }
     match reader {
-        ReaderValue::Immutable(reader) => sdk(reader.named_feed_source_v4(name)).map(FeedInputV4::Feed),
+        ReaderValue::Immutable(reader) => {
+            sdk(reader.named_feed_source_v4(name)).map(FeedInputV4::Feed)
+        }
         ReaderValue::Live(reader) => sdk(reader.named_feed_source_v4(name)).map(FeedInputV4::Feed),
     }
 }
@@ -626,7 +656,9 @@ fn feed_input_v6<'a>(
         return Ok(FeedInputV6::Empty(SliceSource::new(&[])));
     }
     match reader {
-        ReaderValue::Immutable(reader) => sdk(reader.named_feed_source_v6(name)).map(FeedInputV6::Feed),
+        ReaderValue::Immutable(reader) => {
+            sdk(reader.named_feed_source_v6(name)).map(FeedInputV6::Feed)
+        }
         ReaderValue::Live(reader) => sdk(reader.named_feed_source_v6(name)).map(FeedInputV6::Feed),
     }
 }
@@ -638,9 +670,11 @@ fn feed_present(reader: &ReaderValue, name: &str) -> Result<bool, HandlerError> 
     }
 }
 
-fn source_parts(object: &serde_json::Map<String, Value>, member: &str) -> Result<(String, String), HandlerError> {
-    let source = reader::member_object(object, member)
-        .map_err(HandlerError::invalid_params)?;
+fn source_parts(
+    object: &serde_json::Map<String, Value>,
+    member: &str,
+) -> Result<(String, String), HandlerError> {
+    let source = reader::member_object(object, member).map_err(HandlerError::invalid_params)?;
     let path = source["path"]
         .as_str()
         .ok_or_else(|| HandlerError::invalid_params(format!("{member}.path must be a string")))?
@@ -652,7 +686,11 @@ fn source_parts(object: &serde_json::Map<String, Value>, member: &str) -> Result
     Ok((path, mode))
 }
 
-fn open_temporary(path: &str, mode: &str, state: &SessionState) -> Result<ReaderValue, HandlerError> {
+fn open_temporary(
+    path: &str,
+    mode: &str,
+    state: &SessionState,
+) -> Result<ReaderValue, HandlerError> {
     match Path::new(path).try_exists() {
         Ok(true) => {}
         Ok(false) => {
@@ -731,8 +769,8 @@ mod tests {
             ValueTag::new(b"membership").unwrap(),
             1,
             &CancellationToken::new(),
-                true,
-            )
+            true,
+        )
         .unwrap();
         path
     }
@@ -771,8 +809,14 @@ mod tests {
 
     fn source_ranges() -> Vec<AddressRange<Ipv4Key>> {
         vec![
-            AddressRange { from: Ipv4Key(u32::from(std::net::Ipv4Addr::new(192, 0, 2, 1))), to: Ipv4Key(u32::from(std::net::Ipv4Addr::new(192, 0, 2, 10))) },
-            AddressRange { from: Ipv4Key(u32::from(std::net::Ipv4Addr::new(198, 51, 100, 1))), to: Ipv4Key(u32::from(std::net::Ipv4Addr::new(198, 51, 100, 1))) },
+            AddressRange {
+                from: Ipv4Key(u32::from(std::net::Ipv4Addr::new(192, 0, 2, 1))),
+                to: Ipv4Key(u32::from(std::net::Ipv4Addr::new(192, 0, 2, 10))),
+            },
+            AddressRange {
+                from: Ipv4Key(u32::from(std::net::Ipv4Addr::new(198, 51, 100, 1))),
+                to: Ipv4Key(u32::from(std::net::Ipv4Addr::new(198, 51, 100, 1))),
+            },
         ]
     }
 

@@ -63,8 +63,7 @@ impl LiveWriter {
                 Ok(ReclaimResult::NoChange)
             }
             Ok(Some((transaction_count, page_count, mut commit))) => {
-                let unlock = self.sidecar.unlock_gate();
-                self.apply_commit_unlock(&mut commit, unlock);
+                self.finish_publication(&mut commit);
                 Ok(ReclaimResult::Commit {
                     transaction_count,
                     page_count,

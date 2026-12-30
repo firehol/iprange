@@ -185,6 +185,9 @@ func openLiveReader(path string, check func() error, requireCreatorOnly bool) (*
 	if err := m.Remap(core.Meta().PageCount * format.PageSize); err != nil {
 		return unlockGate(err)
 	}
+	if err := sidecar.verifySelected(mainIdentity, m, core.SelectedSlot(), check); err != nil {
+		return unlockGate(err)
+	}
 	slot, err := sidecar.claimReaderCancellable(core.Meta().TxnID, check)
 	if err != nil {
 		return unlockGate(err)

@@ -189,7 +189,7 @@ fn lookup<'a>(
     }))
 }
 
-fn require_kind(meta: &MetaV4, family: AddressFamily) -> Result<()> {
+pub(crate) fn require_kind(meta: &MetaV4, family: AddressFamily) -> Result<()> {
     if meta.value_kind != ValueKind::Membership {
         return Err(Error::WrongValueKind(
             "membership lookup requires a membership database",

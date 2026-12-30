@@ -227,3 +227,68 @@ macro_rules! public_cursor {
 
 public_cursor!(DirectCursorV4, Ipv4Key);
 public_cursor!(DirectCursorV6, Ipv6Key);
+
+/// Inclusive interval with a lazy bitmap borrowed from the reader generation.
+#[derive(Debug)]
+pub struct MembershipRange<'a, K> {
+    pub from: K,
+    pub to: K,
+    pub membership: crate::MembershipView<'a>,
+}
+
+macro_rules! membership_cursor {
+    ($name:ident, $key:ty) => {
+        /// Ordered whole-table cursor over canonical membership intervals.
+        pub struct $name<'a> {
+            inner: Cursor<'a, $key>,
+        }
+
+        impl<'a> $name<'a> {
+            pub(crate) fn new(
+                mapping: &'a Mapping,
+                meta: &MetaV4,
+                direction: RangeDirection,
+                owner_identity: Option<ProcessIdentity>,
+            ) -> Result<Self> {
+                Ok(Self {
+                    inner: Cursor::new(mapping, meta, direction, owner_identity)?,
+                })
+            }
+
+            /// Reposition to a containing range or the nearest range in this direction.
+            pub fn seek(&mut self, target: $key) -> Result<()> {
+                self.inner.seek(target)
+            }
+
+            /// Return the next interval. Its view remains valid across cursor movement.
+            pub fn next_range(&mut self) -> Result<Option<MembershipRange<'a, $key>>> {
+                let Some(range) = self.inner.next()? else {
+                    return Ok(None);
+                };
+                let membership = crate::membership_view::by_id(
+                    self.inner.mapping,
+                    &self.inner.state.meta,
+                    range.value,
+                    self.inner.state.owner_identity,
+                )?;
+                Ok(Some(MembershipRange {
+                    from: range.from,
+                    to: range.to,
+                    membership,
+                }))
+            }
+        }
+
+        impl fmt::Debug for $name<'_> {
+            fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+                output
+                    .debug_struct(stringify!($name))
+                    .field("direction", &self.inner.state.direction)
+                    .finish_non_exhaustive()
+            }
+        }
+    };
+}
+
+membership_cursor!(MembershipCursorV4, Ipv4Key);
+membership_cursor!(MembershipCursorV6, Ipv6Key);

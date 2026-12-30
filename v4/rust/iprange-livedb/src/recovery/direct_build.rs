@@ -46,7 +46,14 @@ pub(crate) fn construct_following<S: RecoverySink>(
 ) -> std::result::Result<Construction, Failure> {
     let (builder, analysis) =
         construction::prepare(builder, source_meta, ValueKind::Direct, || {
-            analyze_following(mapping, source_meta, budget, cancellation, sink, creator_only)
+            analyze_following(
+                mapping,
+                source_meta,
+                budget,
+                cancellation,
+                sink,
+                creator_only,
+            )
         })?;
     match source_meta.address_family {
         AddressFamily::Ipv4 => build::<Ipv4Key, S>(

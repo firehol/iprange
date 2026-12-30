@@ -67,8 +67,8 @@ fn create(path: &Path, family: AddressFamily, kind: ValueKind, tag: ValueTag) {
         tag,
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 }
 
@@ -145,6 +145,7 @@ fn ordered_provider_joins_are_exact_and_bounded() {
     let mut writer =
         LiveWriter::open(&membership_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut writer, "a", &[(0, 19)]);
+    writer = LiveWriter::open(&membership_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut writer, "b", &[(10, 29)]);
     writer.close().unwrap();
 
@@ -181,6 +182,7 @@ fn ordered_provider_joins_are_exact_and_bounded() {
     );
     let mut writer = LiveWriter::open(&other_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut writer, "x", &[(5, 14)]);
+    writer = LiveWriter::open(&other_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut writer, "y", &[(20, 24)]);
     writer.close().unwrap();
 
@@ -282,7 +284,9 @@ fn membership_join_ignores_unselected_range_boundaries() {
     let mut left_writer =
         LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut left_writer, "selected", &[(0, 9), (30, 39)]);
+    left_writer = LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut left_writer, "noise-a", &[(10, 19)]);
+    left_writer = LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut left_writer, "noise-b", &[(20, 29)]);
     left_writer.close().unwrap();
 
@@ -352,7 +356,9 @@ fn provider_joins_coalesce_adjacent_equal_selected_memberships() {
     let mut left_writer =
         LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut left_writer, "selected", &[(0, 39)]);
+    left_writer = LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut left_writer, "noise-a", &[(10, 19)]);
+    left_writer = LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     add_feed_v4(&mut left_writer, "noise-b", &[(20, 29)]);
     left_writer.close().unwrap();
 
@@ -568,26 +574,26 @@ fn provider_joins_match_an_independent_scalar_model() {
             ValueTag::new(b"feeds").unwrap(),
         );
     }
-    let mut left_writer =
-        LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
     for (index, model) in left_model.iter().enumerate() {
+        let mut left_writer =
+            LiveWriter::open(&left_path, transaction_budget(), &cancellation).unwrap();
         add_feed_v4(
             &mut left_writer,
             &format!("l{index:02}"),
             &boolean_ranges(model),
         );
+        left_writer.close().unwrap();
     }
-    left_writer.close().unwrap();
-    let mut right_writer =
-        LiveWriter::open(&right_path, transaction_budget(), &cancellation).unwrap();
     for (index, model) in right_model.iter().enumerate() {
+        let mut right_writer =
+            LiveWriter::open(&right_path, transaction_budget(), &cancellation).unwrap();
         add_feed_v4(
             &mut right_writer,
             &format!("r{index:02}"),
             &boolean_ranges(model),
         );
+        right_writer.close().unwrap();
     }
-    right_writer.close().unwrap();
 
     create(
         &direct_path,
@@ -870,7 +876,11 @@ fn provider_joins_direct_order_covered_then_uncovered_with_real_zero() {
         .unwrap();
     assert_eq!(report.result_cell_count, 2);
     assert_eq!(direct.0.len(), 2);
-    assert_eq!(direct.0[0].direct_value, Some(0), "covered cell (wire 0) first");
+    assert_eq!(
+        direct.0[0].direct_value,
+        Some(0),
+        "covered cell (wire 0) first"
+    );
     assert_eq!(direct.0[0].addresses, Cardinality129::from_u64(10));
     assert_eq!(direct.0[1].direct_value, None, "uncovered cell last");
     assert_eq!(direct.0[1].addresses, Cardinality129::from_u64(10));

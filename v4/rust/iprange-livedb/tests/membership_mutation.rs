@@ -65,8 +65,8 @@ fn membership_algebra_commits_canonical_ranges_and_reclaims_unused_values() {
         ValueTag::new(b"membership").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
@@ -120,6 +120,7 @@ fn membership_algebra_commits_canonical_ranges_and_reclaims_unused_values() {
         let committed = transaction.commit().unwrap();
         assert_eq!(committed.durability, CommitDurability::Committed);
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
 
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     let index_a = reader.lookup_feed("a").unwrap().unwrap().index;
@@ -149,7 +150,10 @@ fn membership_algebra_commits_canonical_ranges_and_reclaims_unused_values() {
         }
     }
     assert_eq!(reader.info().unwrap().range_record_count, 4);
-    reader.close().unwrap();
+    let mut pinned = reader
+        .membership_cursor_v4(iprange_livedb::RangeDirection::Forward)
+        .unwrap();
+    pinned.seek(Ipv4Key(10)).unwrap();
 
     {
         let mut transaction = writer
@@ -173,6 +177,11 @@ fn membership_algebra_commits_canonical_ranges_and_reclaims_unused_values() {
             CommitDurability::Committed
         );
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
+    let old = pinned.next_range().unwrap().unwrap();
+    assert_eq!((old.from, old.to), (Ipv4Key(20), Ipv4Key(49)));
+    assert!(old.membership.contains_index(index_b).unwrap());
+    reader.close().unwrap();
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert!(reader.lookup_feed("b").unwrap().is_none());
     assert_eq!(reader.info().unwrap().range_record_count, 2);
@@ -191,6 +200,7 @@ fn membership_algebra_commits_canonical_ranges_and_reclaims_unused_values() {
             CommitDurability::Committed
         );
     }
+    writer = LiveWriter::open(&files.main, budget(), &CancellationToken::new()).unwrap();
     let mut reader = LiveReader::open(&files.main, &CancellationToken::new()).unwrap();
     assert_eq!(reader.lookup_feed("d").unwrap().unwrap().index, index_b);
     reader.close().unwrap();

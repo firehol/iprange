@@ -154,10 +154,12 @@ fn abort_deduplication_release_and_reuse_preserve_a_clean_graph() {
         .assign_v4(Ipv4Key(20), Ipv4Key(29), duplicate)
         .unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let mut transaction = writer.begin_structured_transaction(&cancellation).unwrap();
     transaction.clear_v4(Ipv4Key(0), Ipv4Key(29)).unwrap();
     transaction.commit().unwrap();
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let mut transaction = writer.begin_structured_transaction(&cancellation).unwrap();
     let replacement = transaction
@@ -275,6 +277,7 @@ fn typed_structure_and_lazy_membership_round_trip() {
         transaction.commit().unwrap().durability,
         CommitDurability::Committed
     );
+    writer = LiveWriter::open(&files.main, budget(), &cancellation).unwrap();
 
     let mut reader = LiveReader::open(&files.main, &cancellation).unwrap();
     let info = reader.info().unwrap();

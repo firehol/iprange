@@ -183,11 +183,6 @@ pub(crate) fn publication_result(result: &PublicationResult) -> Value {
         .unwrap_or_else(|error| json!({"error": error.message}))
 }
 
-
-
-
-
-
 /// Empty cleanup converts to the golden-corpus empty object; entries
 /// are listed under `artifacts` with their complete public facts.
 fn cleanup_artifacts(cleanup: &CleanupArtifacts) -> Value {
@@ -298,7 +293,10 @@ fn private_attempt(attempt: &iprange_livedb::publication::PrivateOutputAttempt) 
     converted.insert("basename_encoding".into(), json!(attempt.basename_encoding));
     converted.insert(
         "basename".into(),
-        json!(lifecycle::basename(&attempt.basename, attempt.basename_encoding)),
+        json!(lifecycle::basename(
+            &attempt.basename,
+            attempt.basename_encoding
+        )),
     );
     if let Some(identity) = attempt.identity.as_ref() {
         converted.insert("identity".into(), file_identity(identity));
@@ -352,8 +350,8 @@ fn publication_code(code: ErrorCode) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::lifecycle;
+    use super::*;
     use iprange_livedb::publication::LiveLineage;
     use iprange_livedb::SnapshotOutcome;
     use iprange_livedb::{
@@ -406,8 +404,8 @@ mod tests {
             iprange_livedb::ValueTag::new(b"direct").unwrap(),
             8,
             &token,
-                true,
-            )
+            true,
+        )
         .unwrap();
         let budget = TransactionBudget {
             max_heap_bytes: 16 * 1024 * 1024,
@@ -459,11 +457,17 @@ mod tests {
             .map_err(|failure| failure.cause.detail.to_string())
             .unwrap();
         let converted = publication_result(&result.publication);
-        assert_eq!(converted["main_namespace_may_have_been_attempted"], json!(true));
+        assert_eq!(
+            converted["main_namespace_may_have_been_attempted"],
+            json!(true)
+        );
         assert_eq!(converted["publication"], json!("published"));
         assert_eq!(converted["destination_content"], json!("desired"));
         assert_eq!(converted["later_canonical"], json!("none"));
-        assert_eq!(converted["main_access_policy"], json!("changed_or_unproven"));
+        assert_eq!(
+            converted["main_access_policy"],
+            json!("changed_or_unproven")
+        );
         assert_eq!(converted["coordination_access_policy"], json!("absent"));
         assert_eq!(converted["cleanup"], json!({}));
         assert_eq!(converted["coordination_cleanup"], json!({}));
@@ -492,17 +496,13 @@ mod tests {
             attempt["transaction_id"],
             json!(result.publication.attempt.transaction_id.to_string())
         );
-        assert_eq!(
-            attempt["output_sha512"].as_str().unwrap().len(),
-            128
-        );
-        assert_eq!(
-            attempt["publication_policy"],
-            json!("fail_if_exists")
-        );
+        assert_eq!(attempt["output_sha512"].as_str().unwrap().len(), 128);
+        assert_eq!(attempt["publication_policy"], json!("fail_if_exists"));
         assert_eq!(
             attempt["destination_basename"],
-            json!(lifecycle::encode_base64(&result.publication.attempt.destination_basename))
+            json!(lifecycle::encode_base64(
+                &result.publication.attempt.destination_basename
+            ))
         );
     }
 
@@ -618,10 +618,7 @@ mod attempt_wire_tests {
         // Identical facts must produce the identical wire on the
         // maintenance surface (the shared rendering authority).
         let maintenance_wire = super::super::maintenance::private_output_attempt_value(&attempt);
-        assert_eq!(
-            wire["basename"],
-            maintenance_wire["basename"]
-        );
+        assert_eq!(wire["basename"], maintenance_wire["basename"]);
         assert_eq!(
             wire["basename_encoding"],
             maintenance_wire["basename_encoding"]

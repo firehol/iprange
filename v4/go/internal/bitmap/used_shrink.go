@@ -101,12 +101,20 @@ func trimRoot(store tree.Store, root *uint32, oldLimit, newLimit uint64, kind Ki
 // refreshPage re-touches one page into the draft and recursively prunes
 // children whose span lies above the new limit (Rust refresh_page).
 func refreshPage(store tree.Store, pageNumber uint32, level uint16, base uint64, limit uint64, kind Kind, retired *tree.RetiredPages) (uint32, error) {
+	if level == 0 {
+		// Only branch summaries depend on the new upper bound.
+		page, err := store.Inspect(pageNumber)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := InspectHeader(page, store.TargetTxn(), kind, &level); err != nil {
+			return 0, err
+		}
+		return pageNumber, nil
+	}
 	private, header, err := touch(store, pageNumber, kind, level, base, limit, retired)
 	if err != nil {
 		return 0, err
-	}
-	if level == 0 {
-		return private, nil
 	}
 	span, err := Coverage(level - 1)
 	if err != nil {

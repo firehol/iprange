@@ -30,7 +30,7 @@ func (c *Core) PrepareReclamation(oldestReader *uint64, maxTransactions, maxPage
 	if err != nil {
 		return nil, err
 	}
-	draft, err := NewDraft(c.base.Meta, nonce)
+	draft, err := c.newDraft(nonce)
 	if err != nil {
 		return nil, err
 	}

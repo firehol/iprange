@@ -180,6 +180,62 @@ func (t *MembershipTransaction) AddFeed(membership MembershipRef, feed FeedRef) 
 	return t.membershipReference(handle), nil
 }
 
+func (t *MembershipTransaction) requireOperand(feed FeedRef) error {
+	if err := t.requireReference(feed); err != nil {
+		return err
+	}
+	current, err := t.edit.CurrentOperand(feed.entry)
+	if err != nil {
+		return err
+	}
+	if !current {
+		return &Error{Code: format.CodeStaleReference, Detail: "operation reference is stale"}
+	}
+	return nil
+}
+
+// ApplyFeedV4 applies a single feed over an inclusive IPv4 interval without storing the operand.
+func (t *MembershipTransaction) ApplyFeedV4(from, to IPv4, feed FeedRef, operation MembershipOperation) (bool, error) {
+	if err := t.requireFamily(format.AddressFamilyIPv4, from <= to); err != nil {
+		return false, publicError(err)
+	}
+	if err := t.requireOperand(feed); err != nil {
+		return false, publicError(err)
+	}
+	if err := t.checkOrAbort(); err != nil {
+		return false, publicError(err)
+	}
+	changed, err := t.edit.ApplyFeedV4(uint32(from), uint32(to), feed.entry.Index, writer.MembershipOperation(operation), noopCheckpoint)
+	if err != nil {
+		return false, t.abortEdit(err)
+	}
+	if err := t.checkOrAbort(); err != nil {
+		return false, publicError(err)
+	}
+	return changed, nil
+}
+
+// ApplyFeedV6 applies a single feed over an inclusive IPv6 interval without storing the operand.
+func (t *MembershipTransaction) ApplyFeedV6(from, to IPv6, feed FeedRef, operation MembershipOperation) (bool, error) {
+	if err := t.requireFamily(format.AddressFamilyIPv6, from.Hi < to.Hi || (from.Hi == to.Hi && from.Lo <= to.Lo)); err != nil {
+		return false, publicError(err)
+	}
+	if err := t.requireOperand(feed); err != nil {
+		return false, publicError(err)
+	}
+	if err := t.checkOrAbort(); err != nil {
+		return false, publicError(err)
+	}
+	changed, err := t.edit.ApplyFeedV6(from.Hi, from.Lo, to.Hi, to.Lo, feed.entry.Index, writer.MembershipOperation(operation), noopCheckpoint)
+	if err != nil {
+		return false, t.abortEdit(err)
+	}
+	if err := t.checkOrAbort(); err != nil {
+		return false, publicError(err)
+	}
+	return changed, nil
+}
+
 // ApplyV4 applies one membership operation to an inclusive IPv4
 // interval (Rust MembershipTransaction::apply_v4): the range must be
 // ordered, the membership reference current, and the database family

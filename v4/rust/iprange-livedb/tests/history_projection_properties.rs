@@ -95,8 +95,8 @@ fn randomized_projection_matches_independent_scalar_model() {
         ValueTag::LAST_SEEN,
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
     create_live(
         &files.destination,
@@ -106,8 +106,8 @@ fn randomized_projection_matches_independent_scalar_model() {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &cancellation,
-            true,
-        )
+        true,
+    )
     .unwrap();
 
     let mut destination = LiveWriter::open(&files.destination, budget(), &cancellation).unwrap();
@@ -180,6 +180,8 @@ fn randomized_projection_matches_independent_scalar_model() {
         };
 
         let mut source = LiveReader::open(&files.source, &cancellation).unwrap();
+        let mut destination =
+            LiveWriter::open(&files.destination, budget(), &cancellation).unwrap();
         let finished = destination
             .project_history(
                 HistoryProjectionSource::Live(&source),
@@ -235,8 +237,8 @@ fn randomized_projection_matches_independent_scalar_model() {
         reader.close().unwrap();
         source.close().unwrap();
         before = after;
+        destination.close().unwrap();
     }
-    destination.close().unwrap();
 }
 
 fn assert_window(

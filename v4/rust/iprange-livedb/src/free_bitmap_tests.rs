@@ -97,7 +97,7 @@ impl BitmapStore for MemoryStore {
 }
 
 #[test]
-fn lowest_free_page_is_selected_across_sparse_subtrees() {
+fn pairs_precede_isolated_holes_across_sparse_subtrees() {
     let mut store = MemoryStore::new(2);
     let mut root = 0;
     let limit = 9_000_000;
@@ -106,12 +106,18 @@ fn lowest_free_page_is_selected_across_sparse_subtrees() {
     }
 
     let mut selected = Vec::new();
-    while let Some(page) =
-        take_lowest(&mut store, &mut root, limit, &mut RetiredPages::new()).unwrap()
+    while let Some(page) = take_free(
+        &mut store,
+        &mut root,
+        limit,
+        &mut RetiredPages::new(),
+        &mut FreeCursor::default(),
+    )
+    .unwrap()
     {
         selected.push(page);
     }
-    assert_eq!(selected, vec![3, 64, 32_000, 32_001, 8_500_000]);
+    assert_eq!(selected, vec![32_000, 3, 64, 32_001, 8_500_000]);
     assert_eq!(root, 0);
     assert!(!store.discarded.is_empty());
 }
@@ -157,11 +163,12 @@ fn committed_path_is_copied_once_and_checksum_checked() {
     corrupt.seal_current();
     corrupt.pages[corrupt_root as usize][100] ^= 1;
     corrupt.txn = 3;
-    assert!(take_lowest(
+    assert!(take_free(
         &mut corrupt,
         &mut corrupt_root,
         100,
-        &mut RetiredPages::new()
+        &mut RetiredPages::new(),
+        &mut FreeCursor::default()
     )
     .is_err());
 }
@@ -172,5 +179,191 @@ fn protected_page_is_rejected_before_overwrite() {
     let mut root = 0;
     set_free(&mut store, &mut root, 100, 50, &mut RetiredPages::new()).unwrap();
     store.forbidden = 50;
-    assert!(take_lowest(&mut store, &mut root, 100, &mut RetiredPages::new()).is_err());
+    assert!(take_free(
+        &mut store,
+        &mut root,
+        100,
+        &mut RetiredPages::new(),
+        &mut FreeCursor::default()
+    )
+    .is_err());
+}
+
+#[test]
+fn free_run_crosses_words_and_rechecks_continuation() {
+    let mut store = MemoryStore::new(2);
+    let mut root = 0;
+    for bit in [12, 63, 64, 65, 81, 82, 32001, 32002] {
+        set_free(&mut store, &mut root, 64000, bit, &mut RetiredPages::new()).unwrap();
+    }
+    let mut hint = 0;
+    for expected in [63, 64, 65, 81, 82, 32001, 32002, 12] {
+        let got = take_free(
+            &mut store,
+            &mut root,
+            64000,
+            &mut RetiredPages::new(),
+            &mut FreeCursor {
+                next: hint,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(got, Some(expected));
+        hint = expected + 1;
+    }
+    assert_eq!(root, 0);
+}
+
+#[test]
+fn run_preference_checks_skipped_and_selected_pages() {
+    for (protected, hint) in [(12, 0), (63, 0), (64, 64)] {
+        let mut store = MemoryStore::new(2);
+        let mut root = 0;
+        for bit in [12, 63, 64] {
+            set_free(&mut store, &mut root, 100, bit, &mut RetiredPages::new()).unwrap();
+        }
+        store.forbidden = protected;
+        assert!(take_free(
+            &mut store,
+            &mut root,
+            100,
+            &mut RetiredPages::new(),
+            &mut FreeCursor {
+                next: hint,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn reserve_uses_only_private_paths_and_never_empties_a_leaf() {
+    let mut store = MemoryStore::new(2);
+    let mut root = 0;
+    for bit in [100, 101, 32001] {
+        set_free(&mut store, &mut root, 64000, bit, &mut RetiredPages::new()).unwrap();
+    }
+    let before = store.pages.len();
+    store.forbidden = 100;
+    assert!(take_reserve(&mut store, root, 64000, 101).is_err());
+    store.forbidden = 0;
+    assert_eq!(take_reserve(&mut store, root, 64000, 0).unwrap(), Some(100));
+    assert_eq!(take_reserve(&mut store, root, 64000, 0).unwrap(), None);
+    assert_eq!(store.pages.len(), before);
+    assert!(store.discarded.is_empty());
+    store.seal_current();
+    store.txn += 1;
+    set_free(
+        &mut store,
+        &mut root,
+        64000,
+        32002,
+        &mut RetiredPages::new(),
+    )
+    .unwrap();
+    let before = store.pages.len();
+    assert_eq!(
+        take_reserve(&mut store, root, 64000, 0).unwrap(),
+        Some(32001)
+    );
+    assert_eq!(store.pages.len(), before);
+}
+
+#[test]
+fn cross_subtree_search_skips_copies_and_checks_protected_holes() {
+    let mut store = MemoryStore::new(2);
+    let mut root = 0;
+    for bit in [100, 8_500_000, 8_500_001, 8_600_000] {
+        set_free(
+            &mut store,
+            &mut root,
+            9_000_000,
+            bit,
+            &mut RetiredPages::new(),
+        )
+        .unwrap();
+    }
+    store.seal_current();
+    store.txn += 1;
+    let before = store.pages.len();
+    let mut retired = RetiredPages::new();
+    for bit in [100, 8_500_000] {
+        store.forbidden = bit;
+        assert!(take_free(
+            &mut store,
+            &mut root,
+            9_000_000,
+            &mut retired,
+            &mut FreeCursor::default()
+        )
+        .is_err());
+        assert_eq!(store.pages.len(), before);
+    }
+    store.forbidden = 0;
+    let mut cursor = FreeCursor::default();
+    for expected in [8_500_000, 8_500_001, 100, 8_600_000] {
+        assert_eq!(
+            take_free(&mut store, &mut root, 9_000_000, &mut retired, &mut cursor).unwrap(),
+            Some(expected)
+        );
+        if expected == 8_500_000 {
+            assert_eq!(retired.as_slice().len(), 3);
+        }
+        if expected == 100 {
+            assert!(cursor.isolated);
+        }
+    }
+    assert_eq!(root, 0);
+}
+
+#[test]
+fn pending_holes_join_mapped_runs_without_copying_cancelled_bits() {
+    let mut store = MemoryStore::new(2);
+    let mut root = 0;
+    for bit in [12, 64, 100, 101] {
+        set_free(&mut store, &mut root, 64000, bit, &mut RetiredPages::new()).unwrap();
+    }
+    store.seal_current();
+    store.txn += 1;
+    let original = root;
+    let mut cursor = FreeCursor::default();
+    assert!(!cursor.stage(&store, root, 64000, 32001).unwrap());
+    assert!(cursor.stage(&store, root, 64000, 64).is_err());
+    for bit in [63, 65, 21, 22] {
+        assert!(cursor.stage(&store, root, 64000, bit).unwrap());
+        assert!(cursor.stage(&store, root, 64000, bit).is_err());
+    }
+    let mut retired = RetiredPages::new();
+    for bit in [21, 22, 63] {
+        assert_eq!(
+            take_free(&mut store, &mut root, 64000, &mut retired, &mut cursor).unwrap(),
+            Some(bit)
+        );
+        assert_eq!(root, original);
+        assert!(retired.as_slice().is_empty());
+    }
+    for bit in [64, 65, 100, 101, 12] {
+        assert_eq!(
+            take_free(&mut store, &mut root, 64000, &mut retired, &mut cursor).unwrap(),
+            Some(bit)
+        );
+    }
+    assert_eq!(root, 0);
+    assert_eq!(cursor.pending, [0; 32]);
+}
+
+#[test]
+fn pending_pair_cannot_hide_a_protected_mapped_bit() {
+    let mut store = MemoryStore::new(2);
+    let mut root = 0;
+    let mut retired = RetiredPages::new();
+    set_free(&mut store, &mut root, 100, 50, &mut retired).unwrap();
+    let mut cursor = FreeCursor::default();
+    for bit in [12, 13] {
+        assert!(cursor.stage(&store, root, 100, bit).unwrap());
+    }
+    store.forbidden = 50;
+    assert!(take_free(&mut store, &mut root, 100, &mut retired, &mut cursor).is_err());
 }

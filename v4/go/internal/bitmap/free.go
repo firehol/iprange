@@ -17,6 +17,7 @@ import (
 type BitmapStore interface {
 	tree.Store
 	AllocateBitmapPage() (uint32, error)
+	RequirePrivateBitmap(uint32, uint16) error
 	AllocationForbidden(pageNumber uint32) bool
 }
 
@@ -147,35 +148,311 @@ func markLeafFree(store BitmapStore, cursor *freeCursor, bit uint32) error {
 	return store.FinishEdit(page, tag)
 }
 
-// TakeLowest takes the lowest allocatable free page, mirroring Rust
-// free_bitmap::take_lowest. Reports false when the bitmap is empty.
-func TakeLowest(store BitmapStore, root *uint32, limit uint64, retired *tree.RetiredPages) (uint32, bool, error) {
+// FreeCursor belongs to one draft and is reset whenever a bit becomes free.
+type FreeCursor struct {
+	Next     uint32
+	isolated bool
+	pending  [32]uint32
+}
+
+func (c *FreeCursor) ResetSearch() { c.Next = 0; c.isolated = false }
+
+func (c *FreeCursor) PopPending() uint32 {
+	for i, v := range c.pending {
+		if v != 0 {
+			c.pending[i] = 0
+			return v
+		}
+	}
+	return 0
+}
+
+// Stage records safe retirements only when the leaf is already reachable.
+func (c *FreeCursor) Stage(store BitmapStore, root uint32, limit uint64, bit uint32) (bool, error) {
+	if err := requireFreeBit(limit, bit); err != nil {
+		return false, err
+	}
+	level, err := RequiredLevel(limit)
+	if err != nil {
+		return false, err
+	}
+	for root != 0 {
+		if root == bit {
+			return false, corrupt("retired page names bitmap path")
+		}
+		page, err := store.Inspect(root)
+		if err != nil {
+			return false, err
+		}
+		header, err := checkedFreePage(store, page, root, level)
+		if err != nil {
+			return false, err
+		}
+		if level == 0 {
+			word, err := LeafWord(page, LeafWordIndex(bit))
+			if err != nil {
+				return false, err
+			}
+			if word&(1<<(bit%64)) != 0 {
+				return false, corrupt("retired page is already free")
+			}
+			slot := -1
+			for i, v := range c.pending {
+				if v == bit {
+					return false, corrupt("duplicate reclaimed page")
+				}
+				if v == 0 && slot < 0 {
+					slot = i
+				}
+			}
+			if slot < 0 {
+				return false, corrupt("reclamation exceeds selection")
+			}
+			c.pending[slot] = bit
+			c.ResetSearch()
+			return true, nil
+		}
+		index, err := ChildIndex(bit, level)
+		if err != nil {
+			return false, err
+		}
+		root, err = CheckedBranchChild(page, header, index, limit)
+		if err != nil {
+			return false, err
+		}
+		level--
+	}
+	return false, nil
+}
+
+// TakeFree chooses a run before isolated holes without copying skipped paths.
+func TakeFree(store BitmapStore, root *uint32, limit uint64, retired *tree.RetiredPages, cursor *FreeCursor) (uint32, bool, error) {
 	if *root == 0 {
 		return 0, false, nil
 	}
-	selected, err := takeFromNonempty(store, root, limit, retired)
+	level, err := RequiredLevel(limit)
 	if err != nil {
 		return 0, false, err
 	}
-	return selected, true, nil
+	selected, err := choosePage(store, *root, level, limit, cursor, false)
+	if err != nil {
+		return 0, false, err
+	}
+	if selected == 0 {
+		return 0, false, corrupt("empty free tree")
+	}
+	for i, v := range cursor.pending {
+		if v == selected {
+			cursor.pending[i] = 0
+			cursor.Next = selected + 1
+			return selected, true, nil
+		}
+	}
+	// Fold additions before removing the last mapped bit can prune the leaf.
+	for i, v := range cursor.pending {
+		if v != 0 && uint64(v)/LeafBits == uint64(selected)/LeafBits {
+			cursor.pending[i] = 0
+			if err := SetFree(store, root, limit, v, retired); err != nil {
+				return 0, false, err
+			}
+		}
+	}
+	page, err := takeSelected(store, root, limit, retired, selected)
+	if err != nil {
+		return 0, false, err
+	}
+	cursor.Next = page + 1
+	return page, true, nil
 }
 
-func takeFromNonempty(store BitmapStore, root *uint32, limit uint64, retired *tree.RetiredPages) (uint32, error) {
+type freeSearch struct {
+	pending           *[32]uint32
+	limit             uint64
+	next, first       uint32
+	isolated, reserve bool
+	path              [MaxLevel + 1]freeFrame
+}
+
+func choosePage(store BitmapStore, root uint32, level uint16, limit uint64, cursor *FreeCursor, reserve bool) (uint32, error) {
+	search := freeSearch{pending: &cursor.pending, limit: limit, next: cursor.Next, reserve: reserve, isolated: cursor.isolated}
+	if cursor.isolated {
+		search.next = 0
+	}
+	selected, err := search.visit(store, root, level, 0, 0)
+	if err != nil || selected != 0 {
+		return selected, err
+	}
+	cursor.isolated = true
+	if search.next == 0 || reserve {
+		return search.first, nil
+	}
+	search.next = 0
+	search.isolated = true
+	return search.visit(store, root, level, 0, 0)
+}
+
+func checkedFreePage(store BitmapStore, page []byte, number uint32, level uint16) (Header, error) {
+	private := format.U64(page[format.HeaderBorn:]) == store.TargetTxn()
+	if private {
+		if err := store.RequirePrivateBitmap(number, level); err != nil {
+			return Header{}, err
+		}
+	}
+	header, err := InspectHeader(page, store.TargetTxn(), KindFree, &level)
+	if err != nil {
+		return Header{}, err
+	}
+	if !private {
+		if !format.PageChecksumValid(page) {
+			return Header{}, corrupt("free bitmap checksum is invalid")
+		}
+		if err := validateBody(page, header); err != nil {
+			return Header{}, err
+		}
+	}
+	return header, nil
+}
+
+func (s *freeSearch) visit(store BitmapStore, number uint32, level uint16, base uint64, depth int) (uint32, error) {
+	page, err := store.Inspect(number)
+	if err != nil {
+		return 0, err
+	}
+	private := format.U64(page[format.HeaderBorn:]) == store.TargetTxn()
+	if s.reserve && !private {
+		return 0, nil
+	}
+	header, err := checkedFreePage(store, page, number, level)
+	if err != nil {
+		return 0, err
+	}
+	if level == 0 {
+		return s.candidate(store, page, number, header, base, depth)
+	}
+	// Removing pages cannot introduce an earlier pair. A free resets next.
+	start := 0
+	if !s.reserve && uint64(s.next) > base {
+		start, err = ChildIndex(s.next, level)
+		if err != nil {
+			return 0, err
+		}
+	}
+	for {
+		index, found, err := FirstSummary(page, start)
+		if err != nil {
+			return 0, err
+		}
+		if !found {
+			if start == 0 {
+				return 0, corrupt("free summary is empty")
+			}
+			return 0, nil
+		}
+		child, err := CheckedBranchChild(page, header, index, store.PageLimit())
+		if err != nil {
+			return 0, err
+		}
+		if child == 0 {
+			return 0, corrupt("free summary names an absent child")
+		}
+		s.path[depth] = freeFrame{pageNumber: number, childIndex: index, level: level}
+		offset, err := addChildBase(base, level, index)
+		if err != nil {
+			return 0, err
+		}
+		selected, err := s.visit(store, child, level-1, offset, depth+1)
+		if err != nil || selected != 0 {
+			return selected, err
+		}
+		start = index + 1
+	}
+}
+
+func (s *freeSearch) candidate(store BitmapStore, page []byte, number uint32, header Header, base uint64, depth int) (uint32, error) {
+	index, word, err := FirstLeafWord(page)
+	if err != nil {
+		return 0, err
+	}
+	if word == 0 {
+		return 0, corrupt("free leaf is empty")
+	}
+	if s.reserve && header.ItemCount == 1 && word&(word-1) == 0 {
+		return 0, nil
+	}
+	mappedLow := index*64 + trailingZeros(word)
+	low := mappedLow
+	pair := -1
+	for _, bit := range s.pending {
+		at := uint64(bit) - base
+		if bit == 0 || at >= LeafBits {
+			continue
+		}
+		low = min(low, int(at))
+		present := func(i uint64) bool {
+			word, _ := LeafWord(page, int(i/64))
+			if word&(1<<(i%64)) != 0 {
+				return true
+			}
+			for _, v := range s.pending {
+				if uint64(v) == base+i {
+					return true
+				}
+			}
+			return false
+		}
+		start := int(at)
+		if bit != s.next {
+			if at > 0 && present(at-1) {
+				start--
+			} else if at+1 >= LeafBits || !present(at+1) {
+				continue
+			}
+		}
+		if pair < 0 || start < pair {
+			pair = start
+		}
+	}
+	if low != mappedLow {
+		if _, err := validateSelected(store, number, s.path[:depth], base+uint64(mappedLow), s.limit); err != nil {
+			return 0, err
+		}
+	}
+	first, err := validateSelected(store, number, s.path[:depth], base+uint64(low), s.limit)
+	if err != nil {
+		return 0, err
+	}
+	if s.isolated {
+		return first, nil
+	}
+	if s.first == 0 {
+		s.first = first
+	}
+	offset, err := preferredOffset(page, low, uint64(s.next)-base, s.reserve)
+	if pair >= 0 && (offset < 0 || pair < offset) {
+		offset = pair
+	}
+	if err != nil || offset < 0 {
+		return 0, err
+	}
+	return validateSelected(store, number, s.path[:depth], base+uint64(offset), s.limit)
+}
+
+func takeSelected(store BitmapStore, root *uint32, limit uint64, retired *tree.RetiredPages, next uint32) (uint32, error) {
 	required, err := RequiredLevel(limit)
 	if err != nil {
 		return 0, err
 	}
-	cursor, err := touchCursor(store, *root, required, retired)
+	cursor, err := touchChecked(store, *root, required, retired)
 	if err != nil {
 		return 0, err
 	}
 	*root = cursor.pageNumber
 	var path [MaxLevel + 1]freeFrame
-	leaf, depth, base, err := descendLowest(store, cursor, retired, &path)
+	leaf, depth, base, err := descendSelected(store, cursor, retired, &path, next)
 	if err != nil {
 		return 0, err
 	}
-	selected, wordIndex, word, bitInWord, err := selectFreeLeaf(store, leaf, path[:depth], base, limit)
+	selected, wordIndex, word, bitInWord, err := selectFreeLeaf(store, leaf, path[:depth], base, limit, next, retired)
 	if err != nil {
 		return 0, err
 	}
@@ -191,20 +468,13 @@ func takeFromNonempty(store BitmapStore, root *uint32, limit uint64, retired *tr
 	return selected, nil
 }
 
-func descendLowest(store BitmapStore, cursor *freeCursor, retired *tree.RetiredPages, path *[MaxLevel + 1]freeFrame) (*freeCursor, int, uint64, error) {
+func descendSelected(store BitmapStore, cursor *freeCursor, retired *tree.RetiredPages, path *[MaxLevel + 1]freeFrame, selected uint32) (*freeCursor, int, uint64, error) {
 	depth := 0
 	base := uint64(0)
 	for cursor.header.Level > 0 {
-		page, err := store.Inspect(cursor.pageNumber)
+		index, err := ChildIndex(selected, cursor.header.Level)
 		if err != nil {
 			return nil, 0, 0, err
-		}
-		index, found, err := FirstSummary(page, 0)
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		if !found {
-			return nil, 0, 0, corrupt("free summary is empty")
 		}
 		path[depth] = freeFrame{pageNumber: cursor.pageNumber, childIndex: index, level: cursor.header.Level}
 		offset, err := addChildBase(base, cursor.header.Level, index)
@@ -224,7 +494,7 @@ func descendLowest(store BitmapStore, cursor *freeCursor, retired *tree.RetiredP
 		if child == 0 {
 			return nil, 0, 0, corrupt("free summary names an absent child")
 		}
-		next, err := touchCursor(store, child, cursor.header.Level-1, retired)
+		next, err := touchChecked(store, child, cursor.header.Level-1, retired)
 		if err != nil {
 			return nil, 0, 0, err
 		}
@@ -247,7 +517,7 @@ func addChildBase(base uint64, level uint16, index int) (uint64, error) {
 	return base + coverage*uint64(index), nil
 }
 
-func selectFreeLeaf(store BitmapStore, leaf *freeCursor, path []freeFrame, base uint64, limit uint64) (uint32, int, uint64, uint64, error) {
+func selectFreeLeaf(store BitmapStore, leaf *freeCursor, path []freeFrame, base uint64, limit uint64, next uint32, retired *tree.RetiredPages) (uint32, int, uint64, uint64, error) {
 	page, err := store.Inspect(leaf.pageNumber)
 	if err != nil {
 		return 0, 0, 0, 0, err
@@ -259,13 +529,70 @@ func selectFreeLeaf(store BitmapStore, leaf *freeCursor, path []freeFrame, base 
 	if word == 0 {
 		return 0, 0, 0, 0, corrupt("free leaf is empty")
 	}
-	bitInWord := uint64(trailingZeros(word))
-	selected := base + uint64(wordIndex)*64 + bitInWord
-	selected32, err := validateSelected(store, leaf.pageNumber, path, selected, limit)
+	lowest := wordIndex*64 + int(trailingZeros(word))
+	check := func(offset int) (uint32, error) {
+		selected, err := validateSelected(store, leaf.pageNumber, path, base+uint64(offset), limit)
+		if err != nil {
+			return 0, err
+		}
+		for _, old := range retired.Slice() {
+			if old == selected {
+				return 0, corrupt("free bit names the original bitmap path")
+			}
+		}
+		return selected, nil
+	}
+	selected, err := check(lowest)
 	if err != nil {
 		return 0, 0, 0, 0, err
 	}
-	return selected32, wordIndex, word, bitInWord, nil
+	offset := LeafWordIndex(next)*64 + int(next%64)
+	if offset != lowest {
+		selected, err = check(offset)
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		wordIndex = offset / 64
+		word, err = LeafWord(page, wordIndex)
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+	}
+	if selected != next || word&(1<<(offset%64)) == 0 {
+		return 0, 0, 0, 0, corrupt("selected free bit disappeared")
+	}
+	return selected, wordIndex, word, uint64(offset % 64), nil
+}
+
+// A hint never reserves space. Recheck it against the current private leaf.
+func preferredOffset(page []byte, lowest int, hint uint64, reserve bool) (int, error) {
+	if hint < LeafWords*64 && hint >= uint64(lowest) {
+		word, err := LeafWord(page, int(hint/64))
+		if err != nil {
+			return 0, err
+		}
+		if word&(1<<(hint%64)) != 0 {
+			return int(hint), nil
+		}
+	}
+	if !reserve && hint < LeafWords*64 && hint > uint64(lowest) {
+		lowest = int(hint)
+	}
+	previousHigh := false
+	for index := lowest / 64; index < LeafWords; index++ {
+		word, err := LeafWord(page, index)
+		if err != nil {
+			return 0, err
+		}
+		if previousHigh && word&1 != 0 {
+			return index*64 - 1, nil
+		}
+		if pairs := word & (word >> 1); pairs != 0 {
+			return index*64 + int(trailingZeros(pairs)), nil
+		}
+		previousHigh = word>>63 != 0
+	}
+	return -1, nil
 }
 
 func validateSelected(store BitmapStore, leafPage uint32, path []freeFrame, selected uint64, limit uint64) (uint32, error) {
@@ -429,6 +756,15 @@ func validateBody(page []byte, header Header) error {
 }
 
 func touchCursor(store BitmapStore, pageNumber uint32, expectedLevel uint16, retired *tree.RetiredPages) (*freeCursor, error) {
+	return touchImpl(store, pageNumber, expectedLevel, retired, true)
+}
+
+// Selection verified the full path immediately before this descent.
+func touchChecked(store BitmapStore, pageNumber uint32, expectedLevel uint16, retired *tree.RetiredPages) (*freeCursor, error) {
+	return touchImpl(store, pageNumber, expectedLevel, retired, false)
+}
+
+func touchImpl(store BitmapStore, pageNumber uint32, expectedLevel uint16, retired *tree.RetiredPages, verify bool) (*freeCursor, error) {
 	targetTxn := store.TargetTxn()
 	page, err := store.Inspect(pageNumber)
 	if err != nil {
@@ -439,7 +775,7 @@ func touchCursor(store BitmapStore, pageNumber uint32, expectedLevel uint16, ret
 	if err != nil {
 		return nil, err
 	}
-	if born != targetTxn {
+	if verify && born != targetTxn {
 		if !format.PageChecksumValid(page) {
 			return nil, corrupt("free bitmap checksum is invalid")
 		}
@@ -449,6 +785,9 @@ func touchCursor(store BitmapStore, pageNumber uint32, expectedLevel uint16, ret
 	}
 	private := born == targetTxn
 	if private {
+		if err := store.RequirePrivateBitmap(pageNumber, expectedLevel); err != nil {
+			return nil, err
+		}
 		return &freeCursor{pageNumber: pageNumber, header: header}, nil
 	}
 	privatePage, err := store.AllocateBitmapPage()
@@ -560,4 +899,29 @@ func requireFreeBit(limit uint64, bit uint32) error {
 		return invalid("free page is outside the bitmap limit")
 	}
 	return nil
+}
+
+// TakeReserve moves a hole without copying any part of the path or pruning a leaf.
+func TakeReserve(store BitmapStore, root uint32, limit uint64, next uint32) (uint32, bool, error) {
+	if root == 0 {
+		return 0, false, nil
+	}
+	level, err := RequiredLevel(limit)
+	if err != nil {
+		return 0, false, err
+	}
+	candidate, err := choosePage(store, root, level, limit, &FreeCursor{Next: next}, true)
+	if err != nil || candidate == 0 {
+		return 0, false, err
+	}
+	var retired tree.RetiredPages
+	unchanged := root
+	selected, err := takeSelected(store, &unchanged, limit, &retired, candidate)
+	if err != nil {
+		return 0, false, err
+	}
+	if unchanged != root || retired.Len() != 0 {
+		return 0, false, corrupt("reserve changed bitmap path")
+	}
+	return selected, true, nil
 }

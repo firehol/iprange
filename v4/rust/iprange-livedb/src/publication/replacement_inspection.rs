@@ -238,6 +238,7 @@ fn desired_meta(
             Ok(opened) => opened,
             Err(_) => return Ok(None),
         };
+    crate::close_proof::verify(mapping, &opened).map_err(|e| Problem::sdk(&e))?;
     let meta = opened.meta;
     if meta.database_id == header.database_id
         && meta.txn_id == header.transaction_id

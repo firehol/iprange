@@ -229,3 +229,54 @@ fn sidecar_path_has_a_parent_for_durability_sync() {
     let sidecar = create_ready(&files, 1);
     sync_parent(Path::new(&sidecar.path)).unwrap();
 }
+
+#[test]
+fn completion_is_optional_and_bound_to_the_exact_pair_and_header() {
+    let files = TestFiles::new("completion");
+    let sidecar = create_ready(&files, 2);
+    let prefix = header::sidecar_length(2).unwrap();
+    let main = live_namespace::open_rw(&files.main).unwrap();
+    main.set_len(PAGE_SIZE as u64).unwrap();
+    let id = live_namespace::identity(&main).unwrap();
+    let mut map = Mapping::read_write(main, PAGE_SIZE as u64).unwrap();
+    let check = |s: &Sidecar, map: &Mapping| s.confirmed(id, map.page(0, 1).unwrap()).unwrap();
+    sidecar.lock_gate(Mode::Exclusive).unwrap();
+    assert!(!check(&sidecar, &map));
+    sidecar.confirm(id, map.page(0, 1).unwrap()).unwrap();
+    assert!(check(&sidecar, &map));
+    assert!(!sidecar
+        .confirmed(sidecar.identity, map.page(0, 1).unwrap())
+        .unwrap());
+    for offset in [32, 48, 56, 72, 252, 272] {
+        map.page_mut(0, 1).unwrap().set_byte(offset, 1).unwrap();
+        assert!(!check(&sidecar, &map));
+        map.page_mut(0, 1).unwrap().set_byte(offset, 0).unwrap();
+    }
+    let digest = sidecar.completion(id, map.page(0, 1).unwrap());
+    for (n, b) in digest.iter().enumerate() {
+        let offset = prefix + n as u64;
+        sidecar
+            .mapping_guard()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .bytes_mut(offset, 1)
+            .unwrap()
+            .write(0, &[b ^ 1])
+            .unwrap();
+        assert!(!check(&sidecar, &map));
+        sidecar.confirm(id, map.page(0, 1).unwrap()).unwrap();
+    }
+    sidecar.unlock_gate().unwrap();
+    drop(sidecar);
+    let file = live_namespace::open_rw(&files.sidecar()).unwrap();
+    file.set_len(prefix + 1).unwrap();
+    assert!(Sidecar::open(&files.main, [1; 16]).is_err());
+    file.set_len(prefix).unwrap();
+    let legacy = Sidecar::open(&files.main, [1; 16]).unwrap();
+    legacy.lock_gate(Mode::Exclusive).unwrap();
+    legacy.confirm(id, map.page(0, 1).unwrap()).unwrap();
+    assert!(!check(&legacy, &map));
+    assert_eq!(file.metadata().unwrap().len(), prefix);
+    legacy.unlock_gate().unwrap();
+}

@@ -413,6 +413,8 @@ fn recycling_crosses_bitmap_height_boundary() {
     };
     let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut draft);
     store.free_one(18).unwrap();
+    store.finish_bitmap_shape(&mut || Ok(())).unwrap();
+    store.reserve_holes(store.draft.meta.page_count).unwrap();
     store.free_one(12).unwrap();
     assert_eq!(store.allocate().unwrap(), 12);
     assert_eq!(store.allocate().unwrap(), 18);
@@ -549,4 +551,72 @@ fn replacement_keeps_base_root_and_copied_bitmap_leaf_protected() {
             "protected page {protected}"
         );
     }
+}
+
+#[path = "draft_store/close_proof_tests.rs"]
+mod close_proof;
+
+#[test]
+fn reserve_reuses_holes_without_growing_or_claiming_them() {
+    let mut test = TestFile::new();
+    let mut base = empty_direct_meta(1);
+    base.page_count = 15;
+    test.mapping
+        .resize(base.page_count * PAGE_SIZE as u64)
+        .unwrap();
+    let budget = PageBudget {
+        max_heap_bytes: 0,
+        max_private_pages: 1,
+        max_growth_pages: 1,
+    };
+    let mut draft = Draft::new(base, [3; 16]).unwrap();
+    let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut draft);
+    for hole in 5..=9 {
+        store.free_one(hole).unwrap();
+    }
+    store.draft.changed = true;
+    store.prepare().unwrap();
+    assert_eq!(draft.meta.page_count, 16);
+    assert_eq!(draft.private_pages, 1);
+    assert_eq!(draft.meta.allocator_reserve, [5, 6, 7, 8]);
+    let mut next = Draft::new(draft.meta, [4; 16]).unwrap();
+    let mut store = DraftStore::new(
+        &mut test.mapping,
+        16,
+        PageBudget {
+            max_private_pages: 2,
+            max_growth_pages: 0,
+            ..budget
+        },
+        &mut next,
+    );
+    assert_eq!(store.allocate().unwrap(), 9);
+    assert_eq!(next.meta.page_count, 16);
+}
+
+#[test]
+fn freeing_an_earlier_pair_resets_search() {
+    let mut test = TestFile::new();
+    let mut base = empty_direct_meta(1);
+    base.page_count = 64000;
+    test.mapping
+        .resize(base.page_count * PAGE_SIZE as u64)
+        .unwrap();
+    let mut draft = Draft::new(base, [3; 16]).unwrap();
+    let budget = PageBudget {
+        max_heap_bytes: 0,
+        max_private_pages: 32,
+        max_growth_pages: 32,
+    };
+    let mut store = DraftStore::new(&mut test.mapping, base.page_count, budget, &mut draft);
+    for hole in [12, 32010, 32011, 32012] {
+        store.free_one(hole).unwrap();
+    }
+    assert_eq!(store.allocate().unwrap(), 32010);
+    store.free_one(13).unwrap();
+    assert_eq!(store.allocate().unwrap(), 12);
+    assert_eq!(store.allocate().unwrap(), 13);
+    // Emptying the lower leaf returns its private bitmap page first.
+    assert_eq!(store.allocate().unwrap(), 64000);
+    assert_eq!(store.allocate().unwrap(), 32011);
 }

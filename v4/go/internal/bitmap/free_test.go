@@ -22,8 +22,9 @@ func newBitmapMemoryStore(txn uint64) *bitmapMemoryStore {
 	return &bitmapMemoryStore{txn: txn, pages: make([][format.PageSize]byte, 2)}
 }
 
-func (m *bitmapMemoryStore) TargetTxn() uint64 { return m.txn }
-func (m *bitmapMemoryStore) PageLimit() uint64 { return uint64(len(m.pages)) }
+func (m *bitmapMemoryStore) RequirePrivateBitmap(uint32, uint16) error { return nil }
+func (m *bitmapMemoryStore) TargetTxn() uint64                         { return m.txn }
+func (m *bitmapMemoryStore) PageLimit() uint64                         { return uint64(len(m.pages)) }
 
 func (m *bitmapMemoryStore) pageView(pageNumber uint32) ([]byte, error) {
 	if int(pageNumber) >= len(m.pages) {
@@ -94,7 +95,7 @@ func (m *bitmapMemoryStore) sealCurrent() error {
 	return nil
 }
 
-func TestLowestFreePageIsSelectedAcrossSparseSubtrees(t *testing.T) {
+func TestPairsPrecedeIsolatedHolesAcrossSparseSubtrees(t *testing.T) {
 	m := newBitmapMemoryStore(2)
 	root := uint32(0)
 	limit := uint64(9_000_000)
@@ -105,7 +106,7 @@ func TestLowestFreePageIsSelectedAcrossSparseSubtrees(t *testing.T) {
 	}
 	var selected []uint32
 	for {
-		page, ok, err := TakeLowest(m, &root, limit, tree.NewRetiredPages())
+		page, ok, err := TakeFree(m, &root, limit, tree.NewRetiredPages(), &FreeCursor{Next: 0})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -114,7 +115,7 @@ func TestLowestFreePageIsSelectedAcrossSparseSubtrees(t *testing.T) {
 		}
 		selected = append(selected, page)
 	}
-	want := []uint32{3, 64, 32_000, 32_001, 8_500_000}
+	want := []uint32{32_000, 3, 64, 32_001, 8_500_000}
 	if len(selected) != len(want) {
 		t.Fatalf("selected %v, want %v", selected, want)
 	}
@@ -175,7 +176,7 @@ func TestCommittedPathIsCopiedOnceAndChecksumChecked(t *testing.T) {
 	}
 	corruptStore.pages[corruptRoot][100] ^= 1
 	corruptStore.txn = 3
-	if _, _, err := TakeLowest(corruptStore, &corruptRoot, 100, tree.NewRetiredPages()); err == nil {
+	if _, _, err := TakeFree(corruptStore, &corruptRoot, 100, tree.NewRetiredPages(), &FreeCursor{Next: 0}); err == nil {
 		t.Fatal("corrupted committed bitmap body was accepted")
 	}
 }
@@ -187,7 +188,7 @@ func TestProtectedPageIsRejectedBeforeOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.forbidden = 50
-	if _, _, err := TakeLowest(m, &root, 100, tree.NewRetiredPages()); err == nil {
+	if _, _, err := TakeFree(m, &root, 100, tree.NewRetiredPages(), &FreeCursor{Next: 0}); err == nil {
 		t.Fatal("protected page was allocated")
 	}
 }
@@ -210,5 +211,140 @@ func TestFreeBitGuardsRejectSelfAncestorAndLimit(t *testing.T) {
 	got, err := validateSelected(store, 4, ancestor, 8, 100)
 	if err != nil || got != 8 {
 		t.Fatalf("unprotected page = %d %v, want 8", got, err)
+	}
+}
+
+func TestFreeRunCrossesWordsAndRechecksContinuation(t *testing.T) {
+	m := newBitmapMemoryStore(2)
+	var root uint32
+	for _, bit := range []uint32{12, 63, 64, 65, 81, 82, 32001, 32002} {
+		if err := SetFree(m, &root, 64000, bit, tree.NewRetiredPages()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hint := uint32(0)
+	for _, want := range []uint32{63, 64, 65, 81, 82, 32001, 32002, 12} {
+		got, ok, err := TakeFree(m, &root, 64000, tree.NewRetiredPages(), &FreeCursor{Next: hint})
+		if err != nil || !ok || got != want {
+			t.Fatalf("want %d got %d ok=%v err=%v", want, got, ok, err)
+		}
+		hint = want + 1
+	}
+	if root != 0 {
+		t.Fatal("empty leaf retained")
+	}
+}
+
+func TestRunPreferenceChecksSkippedAndSelectedPages(t *testing.T) {
+	for _, tc := range [][2]uint32{{12, 0}, {63, 0}, {64, 64}} {
+		m := newBitmapMemoryStore(2)
+		var root uint32
+		for _, bit := range []uint32{12, 63, 64} {
+			if err := SetFree(m, &root, 100, bit, tree.NewRetiredPages()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		m.forbidden = tc[0]
+		if _, _, err := TakeFree(m, &root, 100, tree.NewRetiredPages(), &FreeCursor{Next: tc[1]}); err == nil {
+			t.Fatalf("protected page %d missed", tc[0])
+		}
+	}
+}
+
+func TestRunSearchCopiesOnlySelectedPath(t *testing.T) {
+	m := newBitmapMemoryStore(2)
+	var root uint32
+	for _, bit := range []uint32{100, 8500000, 8500001, 8600000} {
+		if err := SetFree(m, &root, 9000000, bit, tree.NewRetiredPages()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.sealCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	m.txn++
+	before := len(m.pages)
+	retired := tree.NewRetiredPages()
+	for _, bit := range []uint32{100, 8500000} {
+		m.forbidden = bit
+		if _, _, err := TakeFree(m, &root, 9000000, retired, &FreeCursor{}); err == nil || len(m.pages) != before {
+			t.Fatal("protected hole passed search")
+		}
+	}
+	m.forbidden = 0
+	var cursor FreeCursor
+	for _, want := range []uint32{8500000, 8500001, 100, 8600000} {
+		got, ok, err := TakeFree(m, &root, 9000000, retired, &cursor)
+		if err != nil || !ok || got != want {
+			t.Fatalf("got %d %v %v want %d", got, ok, err, want)
+		}
+		if want == 8500000 && retired.Len() != 3 {
+			t.Fatal("copied skipped path")
+		}
+		if want == 100 && !cursor.isolated {
+			t.Fatal("forgot isolated fallback")
+		}
+	}
+}
+
+func TestPendingRunAcrossMappedWord(t *testing.T) {
+	m := newBitmapMemoryStore(2)
+	var root uint32
+	for _, bit := range []uint32{12, 64, 100, 101} {
+		if err := SetFree(m, &root, 64000, bit, tree.NewRetiredPages()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.sealCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	m.txn++
+	original := root
+	var c FreeCursor
+	if ok, err := c.Stage(m, root, 64000, 32001); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if _, err := c.Stage(m, root, 64000, 64); err == nil {
+		t.Fatal("already free")
+	}
+	for _, bit := range []uint32{63, 65, 21, 22} {
+		if ok, err := c.Stage(m, root, 64000, bit); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		if _, err := c.Stage(m, root, 64000, bit); err == nil {
+			t.Fatal("duplicate")
+		}
+	}
+	retired := tree.NewRetiredPages()
+	for i, bit := range []uint32{21, 22, 63, 64, 65, 100, 101, 12} {
+		got, ok, err := TakeFree(m, &root, 64000, retired, &c)
+		if got != bit || !ok || err != nil {
+			t.Fatal(got, ok, err)
+		}
+		if i < 3 && (root != original || retired.Len() != 0) {
+			t.Fatal("copied cancelled leaf")
+		}
+	}
+	if root != 0 || c.PopPending() != 0 {
+		t.Fatal("incomplete drain")
+	}
+}
+
+func TestPendingPairCannotHideProtectedMappedBit(t *testing.T) {
+	m := newBitmapMemoryStore(2)
+	var root uint32
+	retired := tree.NewRetiredPages()
+	if err := SetFree(m, &root, 100, 50, retired); err != nil {
+		t.Fatal(err)
+	}
+	var c FreeCursor
+	for _, bit := range []uint32{12, 13} {
+		if ok, err := c.Stage(m, root, 100, bit); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	m.forbidden = 50
+	if _, _, err := TakeFree(m, &root, 100, retired, &c); err == nil {
+		t.Fatal("protected mapped bit accepted")
 	}
 }

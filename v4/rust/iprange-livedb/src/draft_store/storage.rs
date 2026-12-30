@@ -80,7 +80,11 @@ impl Store for DraftStore<'_> {
             free_bitmap::ensure_level(self, &mut root, self.draft.meta.page_count)?;
         }
         let limit = self.bitmap_limit();
-        if let Some(page) = free_bitmap::take_lowest(self, &mut root, limit, &mut retired)? {
+        let mut cursor = self.draft.free_cursor;
+        if let Some(page) =
+            free_bitmap::take_free(self, &mut root, limit, &mut retired, &mut cursor)?
+        {
+            self.draft.free_cursor = cursor;
             self.draft.meta.free_bitmap_root = root;
             self.draft.allocator_retired.extend(retired.as_slice())?;
             self.claim_allocated(page)?;
@@ -163,10 +167,22 @@ impl Store for DraftStore<'_> {
 }
 
 impl DraftStore<'_> {
+    #[cfg(test)]
     pub(crate) fn seal_private_pages<F>(&mut self, checkpoint: &mut F) -> Result<()>
     where
         F: FnMut() -> Result<()>,
     {
+        self.visit_dirty_data(checkpoint, |map, number, limit| {
+            let mut page = map.page_mut(number, limit)?;
+            page_checksum::seal_mapped(&mut page)
+        })
+    }
+
+    pub(super) fn visit_dirty_data(
+        &mut self,
+        checkpoint: &mut impl FnMut() -> Result<()>,
+        mut visit: impl FnMut(&mut crate::mapping::Mapping, u32, u64) -> Result<()>,
+    ) -> Result<()> {
         let mut page_number = self.draft.dirty_head;
         let mut remaining = self.draft.private_pages;
         while page_number != 0 {
@@ -188,8 +204,7 @@ impl DraftStore<'_> {
                 return Err(Error::Corrupt("dirty page has the wrong transaction"));
             }
             if data_page {
-                let mut page = self.mapping.page_mut(page_number, limit)?;
-                page_checksum::seal_mapped(&mut page)?;
+                visit(self.mapping, page_number, limit)?;
             }
             page_number = next;
         }

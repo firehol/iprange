@@ -57,13 +57,14 @@ impl LiveReaderCore {
         live_lock::lock_file_cancellable(&file, MAIN_LIFETIME_LOCK, Mode::Shared, cancellation)?;
         crate::live_namespace::verify_path(&main_path, main_identity)?;
 
-        let (mut mapping, initial) = crate::database_file::map_reader(file, OpenMode::LiveReader)?;
-        crate::live_cleanup::require_main_available(
-            &main_path,
-            main_identity,
-            initial.meta.database_id,
+        let mut mapping =
+            crate::mapping::Mapping::read_only(file, (2 * crate::contract::PAGE_SIZE) as u64)?;
+        let id = crate::bootstrap::database_id_from_meta_pages(
+            mapping.page(0, 2)?,
+            mapping.page(1, 2)?,
         )?;
-        let sidecar = Sidecar::open(&main_path, initial.meta.database_id)?;
+        crate::live_cleanup::require_main_available(&main_path, main_identity, id)?;
+        let sidecar = Sidecar::open(&main_path, id)?;
         if sidecar.requires_creator_only() {
             crate::live_namespace::require_creator_only(&main_path)?;
         }
@@ -211,6 +212,11 @@ fn register(
     let bootstrap =
         select_registered_generation(mapping, main_path, main_identity, sidecar, cancellation)?;
     mapping.remap(bootstrap.committed_bytes)?;
+    let slot = bootstrap.selected_meta_page;
+    let header = mapping.page(u32::from(slot), 2)?;
+    if crate::close_proof::marked(header) && !sidecar.confirmed(main_identity, header)? {
+        crate::close_proof::verify_slot(mapping, slot, &mut || cancellation.check())?;
+    }
     let slot = sidecar.claim_reader_cancellable(bootstrap.meta.txn_id, cancellation)?;
     cancellation.check()?;
     crate::live_namespace::verify_path(main_path, main_identity)?;

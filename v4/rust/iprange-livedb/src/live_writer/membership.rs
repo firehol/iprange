@@ -7,7 +7,7 @@ use crate::contract::{AddressFamily, MembershipOperation, ValueKind};
 use crate::error::{Error, Result};
 use crate::feed::{FeedEntry, FeedName};
 use crate::feed_catalog::FeedCursor;
-use crate::key::{Ipv4Key, Ipv6Key};
+use crate::key::{IpKey, Ipv4Key, Ipv6Key};
 use crate::range_mutation::AssignmentInput;
 use crate::writer_core::MembershipHandle;
 
@@ -65,6 +65,7 @@ impl fmt::Debug for FeedRef {
 pub struct MembershipTransaction<'a> {
     writer: &'a mut LiveWriter,
     state: MembershipState,
+    last_feed: Option<FeedEntry>,
 }
 
 /// Borrow-free membership-operation state shared with language bindings.
@@ -96,6 +97,7 @@ impl LiveWriter {
         Ok(MembershipTransaction {
             writer: self,
             state,
+            last_feed: None,
         })
     }
 
@@ -165,6 +167,52 @@ impl MembershipTransaction<'_> {
         self.state.add_feed(self.writer, membership, feed)
     }
 
+    /// Apply a single feed over an inclusive IPv4 interval without storing the operand.
+    pub fn apply_feed_v4(
+        &mut self,
+        from: Ipv4Key,
+        to: Ipv4Key,
+        feed: FeedRef,
+        operation: MembershipOperation,
+    ) -> Result<bool> {
+        self.apply_feed(from, to, feed, operation)
+    }
+
+    /// Apply a single feed over an inclusive IPv6 interval without storing the operand.
+    pub fn apply_feed_v6(
+        &mut self,
+        from: Ipv6Key,
+        to: Ipv6Key,
+        feed: FeedRef,
+        operation: MembershipOperation,
+    ) -> Result<bool> {
+        self.apply_feed(from, to, feed, operation)
+    }
+
+    fn apply_feed<K: IpKey>(
+        &mut self,
+        from: K,
+        to: K,
+        feed: FeedRef,
+        operation: MembershipOperation,
+    ) -> Result<bool> {
+        self.state
+            .require_family(self.writer, K::FAMILY, from <= to)?;
+        self.state.require_reference(self.writer, feed)?;
+        if self.last_feed != Some(feed.entry) {
+            if !self.writer.feed_reference_current(feed.entry)? {
+                return Err(Error::StaleReference);
+            }
+            self.last_feed = Some(feed.entry);
+        }
+        self.state.check_or_abort(self.writer)?;
+        let changed = self
+            .writer
+            .mutate(|store| store.apply_feed(from, to, feed.entry, operation))?;
+        self.state.check_or_abort(self.writer)?;
+        Ok(changed)
+    }
+
     /// Apply one membership operation to an inclusive IPv4 interval.
     pub fn apply_v4(
         &mut self,
@@ -196,16 +244,20 @@ impl MembershipTransaction<'_> {
 
     /// Return the exact feed, creating it at the lowest free index if absent.
     pub fn ensure_feed(&mut self, name: FeedName) -> Result<FeedRef> {
-        self.state.ensure_feed(self.writer, name)
+        let feed = self.state.ensure_feed(self.writer, name)?;
+        self.last_feed = Some(feed.entry);
+        Ok(feed)
     }
 
     /// Rename one referenced feed while preserving its membership.
     pub fn rename_feed(&mut self, feed: FeedRef, new_name: FeedName) -> Result<FeedRef> {
+        self.last_feed = None;
         self.state.rename_feed(self.writer, feed, new_name)
     }
 
     /// Delete one feed and clear its bit from every stored membership.
     pub fn delete_feed(&mut self, feed: FeedRef) -> Result<()> {
+        self.last_feed = None;
         self.state.delete_feed(self.writer, feed)
     }
 

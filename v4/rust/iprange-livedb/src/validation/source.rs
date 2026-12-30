@@ -21,13 +21,19 @@ pub(crate) struct ImmutableSource {
 }
 
 #[derive(Debug)]
+pub(super) struct PinnedMeta {
+    pub(super) header: MetaV4,
+    pub(super) counts: crate::owner_counts::Counts,
+}
+
+#[derive(Debug)]
 pub(super) struct LiveSource {
     pub(super) file: std::fs::File,
     path: PathBuf,
     identity: Identity,
     sidecar: live_sidecar::Sidecar,
     slot: u32,
-    pub(super) meta: Box<MetaV4>,
+    pub(super) meta: Box<PinnedMeta>,
     gate_locked: bool,
     registration: RegistrationState,
     lifetime_locked: bool,
@@ -237,7 +243,7 @@ impl LiveBootstrapSource {
 }
 
 enum LiveRegistration {
-    Selected(Box<MetaV4>, u32),
+    Selected(Box<PinnedMeta>, u32),
     Bootstrap(BootstrapError),
 }
 
@@ -252,7 +258,7 @@ enum LiveOpenStageFailure {
 }
 
 struct ClaimedRegistration {
-    meta: Box<MetaV4>,
+    meta: Box<PinnedMeta>,
     slot: u32,
     cause: Error,
 }
@@ -338,7 +344,8 @@ impl LiveSource {
         crate::live_namespace::verify_path(&self.path, self.identity)?;
         self.sidecar.verify_path()?;
         self.sidecar.verify_header()?;
-        self.sidecar.verify_reader(self.slot, self.meta.txn_id)
+        self.sidecar
+            .verify_reader(self.slot, self.meta.header.txn_id)
     }
 
     fn require_owner(&self) -> Result<()> {
@@ -380,7 +387,7 @@ fn selected_source(
     identity: Identity,
     sidecar: live_sidecar::Sidecar,
     slot: u32,
-    meta: Box<MetaV4>,
+    meta: Box<PinnedMeta>,
 ) -> LiveSource {
     LiveSource {
         file,
@@ -471,7 +478,7 @@ fn register_live(
     sidecar
         .verify_header()
         .map_err(RegistrationFailure::Unclaimed)?;
-    let bootstrap = match database_file::bootstrap_file_faultable(file, OpenMode::LiveReader) {
+    let bootstrap = match database_file::bootstrap_headers_faultable(file, OpenMode::LiveReader) {
         Ok(bootstrap) => bootstrap,
         Err(Error::Format(problem)) => {
             return register_bootstrap(file, path, identity, sidecar, problem, cancellation)
@@ -487,10 +494,28 @@ fn register_live(
     sidecar
         .scan_at_most_cancellable(bootstrap.meta.txn_id, cancellation)
         .map_err(RegistrationFailure::Unclaimed)?;
+    crate::close_proof::verify_live(
+        file,
+        identity,
+        sidecar,
+        bootstrap.selected_meta_page,
+        cancellation,
+    )
+    .map_err(RegistrationFailure::Unclaimed)?;
+    let headers =
+        crate::mapping::Mapping::read_only_view(file, (2 * crate::contract::PAGE_SIZE) as u64)
+            .map_err(RegistrationFailure::Unclaimed)?;
+    let counts = crate::worker::probe_source(&headers, || {
+        crate::owner_counts::Counts::read(headers.page(u32::from(bootstrap.selected_meta_page), 2)?)
+    })
+    .map_err(RegistrationFailure::Unclaimed)?;
     let slot = sidecar
         .claim_reader_cancellable(bootstrap.meta.txn_id, cancellation)
         .map_err(RegistrationFailure::Unclaimed)?;
-    let meta = Box::new(bootstrap.meta);
+    let meta = Box::new(PinnedMeta {
+        header: bootstrap.meta,
+        counts,
+    });
     let verified = cancellation
         .check()
         .and_then(|()| crate::live_namespace::verify_path(path, identity))
@@ -525,7 +550,7 @@ fn register_bootstrap(
 }
 
 pub(crate) fn selected_or_bound_database_id(file: &std::fs::File) -> Result<[u8; 16]> {
-    match database_file::bootstrap_file_faultable(file, OpenMode::LiveReader) {
+    match database_file::bootstrap_headers_faultable(file, OpenMode::LiveReader) {
         Ok(bootstrap) => Ok(bootstrap.meta.database_id),
         Err(Error::Format(_)) => database_file::database_id_from_file_faultable(file),
         Err(cause) => Err(cause),

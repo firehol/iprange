@@ -24,6 +24,12 @@ pub struct FirstSeenRemoval<K> {
 
 /// Synchronous consumer for bounded batches of first-seen removals.
 pub trait FirstSeenRemovalSink<K> {
+    /// Observe newly covered inclusive intervals in address order before commit.
+    /// Discard provisional observations if the refresh or commit fails.
+    fn addition(&mut self, _range: AddressRange<K>) -> Result<()> {
+        Ok(())
+    }
+
     fn removals(&mut self, batch: &[FirstSeenRemoval<K>]) -> Result<()>;
 }
 

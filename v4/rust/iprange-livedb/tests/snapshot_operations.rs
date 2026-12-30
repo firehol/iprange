@@ -439,13 +439,13 @@ fn strict_replacement_fails_before_changing_the_destination() {
 }
 
 #[test]
-fn malformed_traversal_fails_cleanly_but_crc_damage_is_not_implicitly_validated() {
+fn cold_snapshot_rejects_malformed_and_checksum_damaged_changed_pages() {
     let malformed = populated_direct(TestFiles::new("malformed-traversal"));
     fs::copy(&malformed.live, &malformed.source).unwrap();
     mutate_selected_range_root(&malformed.source, |page| {
         page[..4].copy_from_slice(b"BAD!");
     });
-    assert!(ImmutableReader::open(&malformed.source).is_ok());
+    assert!(ImmutableReader::open(&malformed.source).is_err());
 
     let failure = snapshot_to(
         &malformed.source,
@@ -472,14 +472,8 @@ fn malformed_traversal_fails_cleanly_but_crc_damage_is_not_implicitly_validated(
         &budget(2),
         &CancellationToken::new(),
     )
-    .unwrap();
-    assert_eq!(
-        ImmutableReader::open(&unchecked_crc.output)
-            .unwrap()
-            .lookup_direct_v4(Ipv4Key(15))
-            .unwrap(),
-        Some(2)
-    );
+    .unwrap_err();
+    assert!(!unchecked_crc.output.exists());
 }
 
 #[cfg(target_os = "linux")]
@@ -499,7 +493,10 @@ fn live_source_replacement_after_reader_claim_blocks_publication() {
             .unwrap();
         while !controller_done.load(Ordering::Acquire) {
             let bytes = fs::read(&sidecar).unwrap();
-            let reader_active = bytes[4096..].iter().any(|&byte| byte != 0);
+            let reader_active = bytes
+                [4096..4096 + 16 * u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize]
+                .iter()
+                .any(|&byte| byte != 0);
             if reader_active && try_exclusive_gate(&gate) {
                 fs::rename(&source, &moved).unwrap();
                 unlock_gate(&gate);
@@ -644,8 +641,8 @@ fn populated_direct(files: TestFiles) -> TestFiles {
         ValueTag::new(b"timestamp").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&files.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -670,8 +667,8 @@ fn populated_membership(files: TestFiles) -> TestFiles {
         ValueTag::new(b"membership").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let mut writer =
         LiveWriter::open(&files.live, transaction_budget(), &CancellationToken::new()).unwrap();
@@ -706,8 +703,8 @@ fn populated_large_direct(files: TestFiles, count: u32) -> TestFiles {
         ValueTag::new(b"timestamp").unwrap(),
         2,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
     let ranges: Vec<_> = (0..count)
         .map(|index| DirectRange {
@@ -833,7 +830,10 @@ fn unlock_gate(file: &fs::File) {
 fn wait_for_reader(sidecar: &Path, done: &AtomicBool) -> bool {
     while !done.load(Ordering::Acquire) {
         let bytes = fs::read(sidecar).unwrap();
-        if bytes[4096..].iter().any(|&byte| byte != 0) {
+        if bytes[4096..4096 + 16 * u32::from_le_bytes(bytes[16..20].try_into().unwrap()) as usize]
+            .iter()
+            .any(|&byte| byte != 0)
+        {
             return true;
         }
         std::thread::yield_now();

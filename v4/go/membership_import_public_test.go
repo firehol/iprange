@@ -175,6 +175,7 @@ func TestLiveImportUnionsNamesPreservesDestinationAndReportsExactly(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	writer = openTestGeneration(t, destinationPath)
 	importHandle, err := writer.BeginMembershipImport(MembershipImportSourceLive(source), NewCancellationToken())
 	if err != nil {
 		t.Fatal(err)

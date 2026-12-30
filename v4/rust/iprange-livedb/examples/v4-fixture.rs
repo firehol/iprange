@@ -228,7 +228,12 @@ fn membership_csv(live: &Path, csv: &std::path::Path, output: &Path) -> Result<(
     let mut membership = transaction.add_feed(empty, alpha).map_err(show)?;
     for (from, to, _) in rows {
         membership = transaction
-            .apply_v4(Ipv4Key(from), Ipv4Key(to), membership, MembershipOperation::Replace)
+            .apply_v4(
+                Ipv4Key(from),
+                Ipv4Key(to),
+                membership,
+                MembershipOperation::Replace,
+            )
             .map(|_| membership)
             .map_err(show)?;
     }

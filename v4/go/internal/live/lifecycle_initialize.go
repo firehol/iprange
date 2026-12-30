@@ -277,7 +277,14 @@ func bootstrapOf(f *os.File) (*bootstrap.Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	return bootstrap.Open(p0, p1, physical, bootstrap.ModeWriter)
+	selected, err := bootstrap.Open(p0, p1, physical, bootstrap.ModeWriter)
+	if err != nil {
+		return nil, err
+	}
+	if err := mapping.VerifyFileClose(f, selected.SelectedMetaPage, nil); err != nil {
+		return nil, err
+	}
+	return selected, nil
 }
 
 // newTransitionAttempt captures the locked main's identity facts and

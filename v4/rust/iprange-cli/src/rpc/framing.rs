@@ -124,9 +124,7 @@ impl<R: BufRead> LineReader<R> {
                     // -- so report the failure immediately without
                     // waiting for the terminator or EOF (Go parity;
                     // external review finding).
-                    if self.buf.len() == INPUT_FRAME_LIMIT + 1
-                        && self.buf.last() != Some(&b'\r')
-                    {
+                    if self.buf.len() == INPUT_FRAME_LIMIT + 1 && self.buf.last() != Some(&b'\r') {
                         return Err(LineReadError::FrameTooLarge);
                     }
                     let n = b.len();

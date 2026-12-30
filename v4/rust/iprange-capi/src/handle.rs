@@ -735,6 +735,7 @@ impl WriterHandle {
         let writer = unsafe { &mut *self.writer.get() }
             .as_mut()
             .ok_or_else(|| BoundaryError::wrong_state("writer handle is closed"))?;
+        writer.require_healthy()?;
         operation(writer)
     }
 

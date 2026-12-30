@@ -41,7 +41,11 @@ impl Drop for TemporaryDirectory {
 }
 
 fn dependencies() -> PathBuf {
-    std::env::current_exe().unwrap().parent().unwrap().to_path_buf()
+    std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn shared_library() -> PathBuf {

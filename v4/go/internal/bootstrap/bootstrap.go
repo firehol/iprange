@@ -64,6 +64,11 @@ func Open(p0, p1 []byte, physical uint64, mode Mode) (*Result, error) {
 	return &result, nil
 }
 
+// OpenValue keeps publication inspection allocation-free and retains the selected slot.
+func OpenValue(p0, p1 []byte, physical uint64, mode Mode) (Result, error) {
+	return openMetaPages(p0, p1, physical, mode)
+}
+
 // OpenMeta validates and selects one committed meta pair and returns
 // the selected meta by value (Rust open_meta_pages). The value core
 // keeps inspect paths allocation-free; the reader-facing Open keeps
@@ -202,7 +207,7 @@ func selectBetween(p0, p1 []byte, m0, m1 format.Meta, valid0, valid1 bool) (form
 	if valid0 && valid1 {
 		switch {
 		case m0.TxnID == m1.TxnID:
-			if !bytes.Equal(p0[:256], p1[:256]) {
+			if !bytes.Equal(p0, p1) {
 				return fail(ProblemEqualTransactionDisagreement, "equal transactions with different meta images")
 			}
 			return m0, SelectionProvenCurrent, uint8(m0.TxnID & 1), nil

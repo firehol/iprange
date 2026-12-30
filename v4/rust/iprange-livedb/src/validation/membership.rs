@@ -131,11 +131,20 @@ fn validate_record<S: ValidationSink, P: ByteSource>(
     if u64::from(record.id) >= context.meta.membership_id_limit {
         bitmap_finding(context, Some(page_number))?;
     }
+    let actual = if let Some(value) = context.counts.get(record.id) {
+        context.matched_counts += 1;
+        if record.refcount == value {
+            refcount_finding(context, Some(page_number))?;
+        }
+        value
+    } else {
+        record.refcount
+    };
     if record.refcount == 0 {
         refcount_finding(context, Some(page_number))?;
     }
     if !matches!(
-        context.define_membership(record.id, record.refcount, record.word_count, record.digest,)?,
+        context.define_membership(record.id, actual, record.word_count, record.digest,)?,
         InsertResult::Inserted
     ) {
         bitmap_finding(context, Some(page_number))?;
@@ -389,6 +398,9 @@ fn finish<S: ValidationSink>(
     used_bits: u64,
     maximum_id: u32,
 ) -> Result<()> {
+    if context.matched_counts != context.counts.len() {
+        refcount_finding(context, None)?;
+    }
     let defined = validate_slots(context)?;
     let expected_limit = expected_id_limit(maximum_id);
     if !totals_match(

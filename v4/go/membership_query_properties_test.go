@@ -94,11 +94,11 @@ func TestRandomizedPointAndPairQueriesMatchAScalarModel(t *testing.T) {
 		if _, err := CreateLive(path, AddressFamilyIPv4, ValueKindMembership, StructureKindNone, tag, 4, nil, true); err != nil {
 			t.Fatal(err)
 		}
-		writer, err := OpenLiveWriter(path, queryPropertyBudget(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
 		for feedIndex := 0; feedIndex < queryPropertyFeeds; feedIndex++ {
+			writer, err := OpenLiveWriter(path, queryPropertyBudget(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
 			create, err := writer.BeginCreateFeed(feedName(t, fmt.Sprintf("f%d", feedIndex)), cancellation)
 			if err != nil {
 				t.Fatal(err)
@@ -120,9 +120,9 @@ func TestRandomizedPointAndPairQueriesMatchAScalarModel(t *testing.T) {
 			if result.Status != CommitCommitted {
 				t.Fatalf("round %d: feed f%d commit = %v, want committed", round, feedIndex, result.Status)
 			}
-		}
-		if _, err := writer.Close(); err != nil {
-			t.Fatal(err)
+			if _, err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
 
 		reader, err := OpenLiveReader(path, nil)

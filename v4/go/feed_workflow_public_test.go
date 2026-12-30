@@ -153,6 +153,7 @@ func TestPublicSecondFeedAlternatingDeltas(t *testing.T) {
 		t.Fatalf("first commit status = %v, want committed", firstResult.Status)
 	}
 
+	w = openTestGeneration(t, path)
 	second, err := w.BeginCreateFeed(feedName(t, "second"), cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +212,7 @@ func TestPublicExactFeedWorkflowNameLookups(t *testing.T) {
 
 	// begin_replace_feed: one base catalog lookup, then the input is
 	// dropped and the pending draft aborted (Rust drop + writer.abort).
+	w = openTestGeneration(t, path)
 	replace, err := w.BeginReplaceFeed(name, cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -357,6 +359,7 @@ func TestPublicPreparedFeedChangeMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	w = openTestGeneration(t, path)
 	change, err := w.RenameFeed(name, renamed, cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -384,6 +387,7 @@ func TestPublicPreparedFeedChangeMetadata(t *testing.T) {
 		t.Fatalf("abort after commit = %v, want no pending transaction", err)
 	}
 
+	w = openTestGeneration(t, path)
 	delete, err := w.DeleteFeed(renamed, cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -427,6 +431,7 @@ func TestPublicFeedWorkflowAbortOnNoChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	w = openTestGeneration(t, path)
 	replace, err := w.BeginReplaceFeed(name, cancellation)
 	if err != nil {
 		t.Fatal(err)
@@ -614,6 +619,7 @@ func TestPublicPreparedFeedChangeAbortAndCancelledCommit(t *testing.T) {
 		t.Fatalf("feed commit = %v, want committed", result.Status)
 	}
 
+	w = openTestGeneration(t, path)
 	oversized, err := w.RenameFeed(name, feedName(t, "oversized"), cancellation)
 	if err != nil {
 		t.Fatal(err)

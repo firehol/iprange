@@ -83,7 +83,9 @@ enum State {
     Closed,
 }
 
-/// Exclusive writer for one live database.
+/// Exclusive writer for one live publication. A successful commit closes
+/// the writer. Open another writer for the next generation. Calling close
+/// without committing discards the draft.
 #[derive(Debug)]
 pub struct LiveWriter {
     pub(super) core: WriterCore,
@@ -99,7 +101,8 @@ pub struct LiveWriter {
 
 struct OpenedMain {
     path: PathBuf,
-    core: WriterCore,
+    file: std::fs::File,
+    database_id: [u8; 16],
     identity: Identity,
     directory_identity: LocalFileIdentity,
     public_identity: LocalFileIdentity,
@@ -120,13 +123,18 @@ impl LiveWriter {
         live_lock::require_live_supported()?;
         cancellation.check()?;
         let budget = budget.validate()?;
-        let main = open_main(path.as_ref(), budget, cancellation)?;
-        let sidecar = Sidecar::open(&main.path, main.core.base_info().database_id)?;
+        let main = open_main(path.as_ref(), cancellation)?;
+        let sidecar = Sidecar::open(&main.path, main.database_id)?;
         if sidecar.requires_creator_only() {
             crate::live_namespace::require_creator_only(&main.path)?;
         }
         sidecar.lock_gate_cancellable(Mode::Exclusive, cancellation)?;
-        let mut core = main.core;
+        let mut core = WriterCore::map_writer(
+            main.file,
+            budget.max_heap_bytes,
+            budget.max_private_pages,
+            budget.max_file_growth_pages,
+        )?;
         let opened = open_locked(&mut core, &main.path, main.identity, &sidecar, cancellation);
         finish_with_cleanup(opened, sidecar.unlock_gate())?;
 
@@ -345,7 +353,7 @@ impl LiveWriter {
         }
     }
 
-    fn require_healthy(&self) -> Result<()> {
+    pub(crate) fn require_healthy(&self) -> Result<()> {
         self.require_owner()?;
         match self.state {
             State::Healthy => Ok(()),
@@ -445,17 +453,14 @@ fn open_locked(
     cancellation.check()?;
     sidecar.claim_writer()?;
     cancellation.check()?;
-    core.trim_committed_tail()?;
+    let confirmed = sidecar.confirmed(main_identity, core.selected_header()?)?;
+    core.trim_committed_tail(confirmed, cancellation)?;
     cancellation.check()?;
     verify_pair(main_path, main_identity, sidecar)?;
     Ok(())
 }
 
-fn open_main(
-    path: &Path,
-    budget: TransactionBudget,
-    cancellation: &CancellationToken,
-) -> Result<OpenedMain> {
+fn open_main(path: &Path, cancellation: &CancellationToken) -> Result<OpenedMain> {
     let path = path.to_path_buf();
     let file = crate::live_namespace::open_rw(&path)?;
     let identity = crate::live_namespace::identity(&file)?;
@@ -464,16 +469,12 @@ fn open_main(
     let basename = LocalBasename::from_path(&path)?;
     live_lock::lock_file_cancellable(&file, MAIN_LIFETIME_LOCK, Mode::Shared, cancellation)?;
     crate::live_namespace::verify_path(&path, identity)?;
-    let core = WriterCore::map_writer(
-        file,
-        budget.max_heap_bytes,
-        budget.max_private_pages,
-        budget.max_file_growth_pages,
-    )?;
-    crate::live_cleanup::require_main_available(&path, identity, core.base_info().database_id)?;
+    let database_id = WriterCore::database_id(&file)?;
+    crate::live_cleanup::require_main_available(&path, identity, database_id)?;
     Ok(OpenedMain {
         path,
-        core,
+        file,
+        database_id,
         identity,
         directory_identity,
         public_identity,

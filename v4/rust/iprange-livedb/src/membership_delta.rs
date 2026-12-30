@@ -36,6 +36,15 @@ impl Pending {
         self.slots.into_iter().flatten()
     }
 
+    pub(crate) fn ordered(mut self) -> impl Iterator<Item = Delta> {
+        if let [Some(a), Some(b)] = self.slots {
+            if a.id > b.id {
+                self.slots.swap(0, 1);
+            }
+        }
+        self.into_deltas()
+    }
+
     pub(crate) fn is_empty(self) -> bool {
         self.slots.iter().all(Option::is_none)
     }

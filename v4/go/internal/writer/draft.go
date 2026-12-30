@@ -9,6 +9,7 @@
 package writer
 
 import (
+	"github.com/firehol/iprange/v4/go/internal/bitmap"
 	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/tree"
 )
@@ -20,11 +21,14 @@ type Draft struct {
 
 	// privateHead is the LIFO of claimed pages discarded by the edit
 	// core for reuse (Rust private_head).
-	privateHead uint32
+	privateHead   uint32
+	freeCursor    bitmap.FreeCursor
+	privateBitmap [bitmap.MaxLevel + 1]uint32
 	// dirtyHead is the head of the dirty-page chain: every privately
 	// claimed page is linked through its checksum slot until prepare
 	// seals the data pages (Rust dirty_head).
 	dirtyHead uint32
+	proof     format.CloseProof
 	// allocatorRetired is the backlog of bitmap COW victims that must be
 	// retired after the current bitmap edit (Rust allocator_retired).
 	allocatorRetired tree.RetiredPages

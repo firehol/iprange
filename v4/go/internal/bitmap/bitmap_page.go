@@ -6,7 +6,6 @@
 package bitmap
 
 import (
-	"bytes"
 	"math/bits"
 
 	"github.com/firehol/iprange/v4/go/internal/format"
@@ -78,19 +77,12 @@ const (
 // validation reason classes, and the geometry is returned only for a
 // healthy header.
 func CheckedHeader(page []byte, selectedTxn uint64, kind Kind, expectedLevel *uint16) (Header, HeaderProblem) {
-	level := format.U16(page[format.HeaderLevel:])
+	if !format.PageCommonValid(page) {
+		return Header{}, HeaderProblemHeader
+	}
+	level := format.PageLevel(page)
 	lower := PageLower(level)
-	// Rust page_header::common_valid runs on every bitmap parse (private
-	// and committed): magic, zero flags, and the fixed 32-byte header
-	// size. A torn write at offset 0 with the rest of the header intact
-	// must be rejected here, before any COW copy re-seals the page with
-	// a valid checksum. The magic compare is bounded (4 bytes) and never
-	// moves mapped bytes into owned memory.
-	if len(page) != format.PageSize ||
-		!bytes.Equal(page[format.HeaderMagic:format.HeaderMagic+4], format.PageMagic[:]) ||
-		page[format.HeaderFlags] != 0 ||
-		int(format.U16(page[format.HeaderSizePos:])) != format.SlottedHeaderSize ||
-		int(format.U16(page[format.HeaderLower:])) != lower ||
+	if int(format.U16(page[format.HeaderLower:])) != lower ||
 		int(format.U16(page[format.HeaderUpper:])) != format.PageSize {
 		return Header{}, HeaderProblemHeader
 	}

@@ -274,3 +274,22 @@ func TestContainsMembershipIndexesProbesSelectedBits(t *testing.T) {
 		t.Fatalf("cancellation not surfaced: %v", err)
 	}
 }
+
+func TestUnchangedRefcountPreservesCommittedPages(t *testing.T) {
+	m, state := newAlgebraState()
+	id := internAlgebraWords(t, m, state, 7)
+	if err := applyMembershipDelta(m, state, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	m.targetTxn++
+	pages, writes := len(m.pages), m.writes
+	if err := applyMembershipDelta(m, state, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.pages) != pages || m.writes != writes || len(m.retired) != 0 {
+		t.Fatal("unchanged delta rewrote a page")
+	}
+	if err := applyMembershipDelta(m, state, id+1, 0); err == nil {
+		t.Fatal("accepted missing membership")
+	}
+}

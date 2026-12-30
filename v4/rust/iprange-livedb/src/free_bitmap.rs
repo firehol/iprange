@@ -4,7 +4,8 @@
 mod mutation;
 
 pub(crate) use mutation::{
-    ensure_level, is_free, lower_root, set_free, tail_free, take_lowest, take_tail,
+    ensure_level, is_free, lower_root, set_free, tail_free, take_free, take_reserve, take_tail,
+    FreeCursor,
 };
 
 use crate::bitmap_page::{self, Kind};

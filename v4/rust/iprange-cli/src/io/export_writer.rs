@@ -53,10 +53,7 @@ pub(crate) fn source_is_creator_only(source: &Path) -> bool {
 /// the process default. Windows cannot apply the protection after the
 /// fact, so a creator-only output is created through the engine's
 /// protected single-user DACL path instead of a plain descriptor.
-pub(crate) fn create_output_file(
-    temporary: &Path,
-    creator_only: bool,
-) -> std::io::Result<File> {
+pub(crate) fn create_output_file(temporary: &Path, creator_only: bool) -> std::io::Result<File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
@@ -440,7 +437,10 @@ impl std::io::Write for StringWriter<'_> {
 
 /// Serialize one JSON value into a reusable line buffer without a
 /// temporary string (all v4 wire values are valid UTF-8).
-pub(crate) fn write_json_value(output: &mut String, value: &serde_json::Value) -> Result<(), HandlerError> {
+pub(crate) fn write_json_value(
+    output: &mut String,
+    value: &serde_json::Value,
+) -> Result<(), HandlerError> {
     serde_json::to_writer(StringWriter(output), value).map_err(|error| {
         HandlerError::new(
             "io",
@@ -495,7 +495,6 @@ pub(crate) fn push_json_string(output: &mut String, value: &str) {
     }
     output.push('"');
 }
-
 
 /// Enabled netset prefix lengths for one address family.
 #[derive(Clone, Debug)]
@@ -747,7 +746,9 @@ mod tests {
         )
         .unwrap();
         #[cfg(unix)]
-        unsafe { unix_test_mode::libc_umask(previous) };
+        unsafe {
+            unix_test_mode::libc_umask(previous)
+        };
 
         let budget = ExportBudget {
             max_rows: 4,
@@ -783,7 +784,10 @@ mod tests {
         #[cfg(unix)]
         {
             let locked_mode = fs::metadata(&locked).unwrap().permissions().mode() & 0o777;
-            assert_eq!(locked_mode, 0o600, "protected source did not keep mode 0600");
+            assert_eq!(
+                locked_mode, 0o600,
+                "protected source did not keep mode 0600"
+            );
         }
         let _ = fs::remove_dir_all(&directory);
     }
@@ -869,7 +873,8 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
-            file.set_permissions(fs::Permissions::from_mode(0o644)).unwrap();
+            file.set_permissions(fs::Permissions::from_mode(0o644))
+                .unwrap();
         }
         assert!(
             !iprange_livedb::output_protection_holds(&file),
@@ -922,7 +927,8 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn protected_output_hostile_umask_inner() {        if std::env::var_os("IPRANGE_PROTECTED_HOSTILE_INNER").is_none() {
+    fn protected_output_hostile_umask_inner() {
+        if std::env::var_os("IPRANGE_PROTECTED_HOSTILE_INNER").is_none() {
             return; // driven by protected_output_is_exact_0600_under_a_hostile_umask
         }
         let unique = std::time::SystemTime::now()
@@ -1304,7 +1310,10 @@ mod tests {
             publication["publication"]["path"],
             destination.to_string_lossy().to_string()
         );
-        assert_eq!(publication["publication"]["stage"], "sync export output directory");
+        assert_eq!(
+            publication["publication"]["stage"],
+            "sync export output directory"
+        );
         assert_eq!(publication["publication"]["destination_visible"], true);
         assert_eq!(publication["publication"]["temporary_removed"], true);
         assert_eq!(publication["publication"]["rows"], "2");

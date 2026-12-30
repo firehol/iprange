@@ -35,8 +35,8 @@ use serde_json::{json, Map, Value};
 
 use super::super::dispatch::HandlerError;
 use super::super::session::SessionState;
-use super::{convert, lifecycle, output, publication_evidence, publish, reader};
 use super::lifecycle::durability_outcome;
+use super::{convert, lifecycle, output, publication_evidence, publish, reader};
 use crate::io::export_writer::{ExportBudget, ExportFacts, ExportWriter};
 
 // ---------------------------------------------------------------------------
@@ -61,10 +61,10 @@ pub fn database_reclaim(state: &mut SessionState, params: Value) -> Result<Value
     let path = object["path"].as_str().expect("validator checked path");
     let max_transactions = reader::u64_string(object["max_transactions"].as_str())
         .map_err(HandlerError::invalid_params)?;
-    let max_pages = reader::u64_string(object["max_pages"].as_str())
-        .map_err(HandlerError::invalid_params)?;
-    let budget = lifecycle::writer_budget(&object["writer_budget"])
-        .map_err(HandlerError::invalid_params)?;
+    let max_pages =
+        reader::u64_string(object["max_pages"].as_str()).map_err(HandlerError::invalid_params)?;
+    let budget =
+        lifecycle::writer_budget(&object["writer_budget"]).map_err(HandlerError::invalid_params)?;
     require_existing_database(Path::new(path))?;
 
     let mut writer = match LiveWriter::open(path, budget, &state.token()) {
@@ -166,7 +166,6 @@ fn reclamation_value(value: &Reclamation) -> Result<Value, HandlerError> {
     })
 }
 
-
 // ---------------------------------------------------------------------------
 // iprange.v1.publication.inspect / .resolve / .residue.remove
 // ---------------------------------------------------------------------------
@@ -224,7 +223,11 @@ pub fn publication_inspect(state: &mut SessionState, params: Value) -> Result<Va
 }
 
 pub fn validate_publication_resolve(params: &Value) -> Result<(), String> {
-    let object = exact_object_opt(params, &["path", "resolution_mode"], &["publication_result"])?;
+    let object = exact_object_opt(
+        params,
+        &["path", "resolution_mode"],
+        &["publication_result"],
+    )?;
     reader::validate_path(object["path"].as_str())?;
     match object["resolution_mode"].as_str() {
         Some("complete") | Some("remove") => {}
@@ -416,7 +419,9 @@ fn residue_handle_token(value: &Value) -> Result<String, String> {
     if object["kind"].as_str() != Some("publication_residue") {
         return Err("handle.kind is invalid".into());
     }
-    let token = object["handle"].as_str().ok_or("handle.handle must be a string")?;
+    let token = object["handle"]
+        .as_str()
+        .ok_or("handle.handle must be a string")?;
     reader::validate_handle(Some(token))?;
     Ok(token.to_owned())
 }
@@ -458,7 +463,9 @@ pub fn validate_maintenance_list(params: &Value) -> Result<(), String> {
         }
         seen.push(kind);
     }
-    let max_entries = object["max_entries"].as_u64().ok_or("max_entries must be a u32 integer")?;
+    let max_entries = object["max_entries"]
+        .as_u64()
+        .ok_or("max_entries must be a u32 integer")?;
     if max_entries == 0 || max_entries > 65_536 {
         return Err("max_entries must be 1 through 65536".into());
     }
@@ -467,10 +474,14 @@ pub fn validate_maintenance_list(params: &Value) -> Result<(), String> {
 
 pub fn maintenance_list(state: &mut SessionState, params: Value) -> Result<Value, HandlerError> {
     let object = params.as_object().expect("validator checked object");
-    let directory = object["directory"].as_str().expect("validator checked path");
+    let directory = object["directory"]
+        .as_str()
+        .expect("validator checked path");
     require_existing_directory(directory)?;
     let kinds = object["kinds"].as_array().expect("validator checked kinds");
-    let max_entries = object["max_entries"].as_u64().expect("validator checked max_entries") as usize;
+    let max_entries = object["max_entries"]
+        .as_u64()
+        .expect("validator checked max_entries") as usize;
     let (output_path, policy, budget) = output_descriptor(&object["output"])?;
 
     // Collect every requested kind in caller order, bounded by max_entries;
@@ -487,7 +498,11 @@ pub fn maintenance_list(state: &mut SessionState, params: Value) -> Result<Value
         let remaining = max_entries - total;
         let (entries, reported) = match kind {
             "scratch" => {
-                let mut sink = ScratchCollector { directory, remaining, entries: Vec::new() };
+                let mut sink = ScratchCollector {
+                    directory,
+                    remaining,
+                    entries: Vec::new(),
+                };
                 let reported = list_reported(
                     list_abandoned_scratch(directory, &state.token(), &mut sink),
                     sink.entries.len() as u64,
@@ -496,10 +511,16 @@ pub fn maintenance_list(state: &mut SessionState, params: Value) -> Result<Value
                 (sink.entries, reported)
             }
             "reservation" => {
-                let mut sink = ReservationCollector { directory, remaining, entries: Vec::new() };
+                let mut sink = ReservationCollector {
+                    directory,
+                    remaining,
+                    entries: Vec::new(),
+                };
                 let reported = list_reported(
                     iprange_livedb::publication::list_abandoned_reservation_artifacts(
-                        directory, &state.token(), &mut sink,
+                        directory,
+                        &state.token(),
+                        &mut sink,
                     ),
                     sink.entries.len() as u64,
                 )
@@ -507,10 +528,16 @@ pub fn maintenance_list(state: &mut SessionState, params: Value) -> Result<Value
                 (sink.entries, reported)
             }
             "publication_temp" => {
-                let mut sink = PublicationTempCollector { directory, remaining, entries: Vec::new() };
+                let mut sink = PublicationTempCollector {
+                    directory,
+                    remaining,
+                    entries: Vec::new(),
+                };
                 let reported = list_reported(
                     iprange_livedb::publication::list_abandoned_publication_temps(
-                        directory, &state.token(), &mut sink,
+                        directory,
+                        &state.token(),
+                        &mut sink,
                     ),
                     sink.entries.len() as u64,
                 )
@@ -518,10 +545,16 @@ pub fn maintenance_list(state: &mut SessionState, params: Value) -> Result<Value
                 (sink.entries, reported)
             }
             _ => {
-                let mut sink = HousekeepingCollector { directory, remaining, entries: Vec::new() };
+                let mut sink = HousekeepingCollector {
+                    directory,
+                    remaining,
+                    entries: Vec::new(),
+                };
                 let reported = list_reported(
                     iprange_livedb::publication::list_windows_housekeeping(
-                        directory, &state.token(), &mut sink,
+                        directory,
+                        &state.token(),
+                        &mut sink,
                     ),
                     sink.entries.len() as u64,
                 )
@@ -658,7 +691,10 @@ impl WindowsHousekeepingSink for HousekeepingCollector<'_> {
     }
 }
 
-fn scratch_entry_value(directory: &str, entry: &AbandonedScratchEntry) -> Result<Value, HandlerError> {
+fn scratch_entry_value(
+    directory: &str,
+    entry: &AbandonedScratchEntry,
+) -> Result<Value, HandlerError> {
     Ok(json!({
         "kind": "scratch",
         "directory": directory,
@@ -818,12 +854,17 @@ fn publication_digest_value(digest: &PublicationDigest) -> Value {
 
 pub fn validate_maintenance_remove(params: &Value) -> Result<(), String> {
     let object = exact_object(params, &["entry"])?;
-    object["entry"].as_object().ok_or_else(|| "entry must be an object".to_owned()).map(|_| ())
+    object["entry"]
+        .as_object()
+        .ok_or_else(|| "entry must be an object".to_owned())
+        .map(|_| ())
 }
 
 pub fn maintenance_remove(state: &mut SessionState, params: Value) -> Result<Value, HandlerError> {
     let object = params.as_object().expect("validator checked object");
-    let entry = object["entry"].as_object().expect("validator checked entry");
+    let entry = object["entry"]
+        .as_object()
+        .expect("validator checked entry");
     let kind = entry
         .get("kind")
         .and_then(Value::as_str)
@@ -911,11 +952,19 @@ fn scratch_remove_fields(
     let attempt_id = hex16_from_value(&entry["attempt_id"])?;
     let ordinal = u32_member(entry, "ordinal")?;
     validate_scratch_authentication(&entry["authentication"])?;
-    Ok((directory, directory_identity, artifact_identity, attempt_id, ordinal))
+    Ok((
+        directory,
+        directory_identity,
+        artifact_identity,
+        attempt_id,
+        ordinal,
+    ))
 }
 
 fn validate_scratch_authentication(value: &Value) -> Result<(), String> {
-    let object = value.as_object().ok_or("entry.authentication must be an object")?;
+    let object = value
+        .as_object()
+        .ok_or("entry.authentication must be an object")?;
     match object.get("kind").and_then(Value::as_str) {
         Some("authenticated") => {
             exact_fields(object, &["kind", "owner"])?;
@@ -1127,22 +1176,30 @@ fn housekeeping_remove_fields(
     if !entry["basename_encoding"].is_u64() {
         return Err("entry.basename_encoding must be an integer".into());
     }
-    let basename = entry["basename"].as_str().ok_or("entry.basename must be a string")?;
+    let basename = entry["basename"]
+        .as_str()
+        .ok_or("entry.basename must be a string")?;
     lifecycle::decode_base64(basename)?;
     let identity = identity_from_value(&entry["identity"])?;
     let attempt_id = hex16_from_value(&entry["attempt_id"])?;
     let ordinal = u32_member(entry, "ordinal")?;
     if let Some(artifact) = entry.get("artifact") {
-        artifact.as_object().ok_or("entry.artifact must be an object")?;
+        artifact
+            .as_object()
+            .ok_or("entry.artifact must be an object")?;
     }
     if let Some(problem) = entry.get("problem") {
-        problem.as_object().ok_or("entry.problem must be an object")?;
+        problem
+            .as_object()
+            .ok_or("entry.problem must be an object")?;
     }
     Ok((directory, directory_identity, attempt_id, ordinal, identity))
 }
 
 fn remove_directory(entry: &Map<String, Value>) -> Result<String, String> {
-    let directory = entry["directory"].as_str().ok_or("entry.directory must be a string")?;
+    let directory = entry["directory"]
+        .as_str()
+        .ok_or("entry.directory must be a string")?;
     reader::validate_path(Some(directory))?;
     Ok(directory.to_owned())
 }
@@ -1291,12 +1348,14 @@ pub(super) fn identity_from_value(value: &Value) -> Result<LocalFileIdentity, St
 
 pub(super) fn hex16_from_value(value: &Value) -> Result<[u8; 16], String> {
     let text = value.as_str().ok_or("value must be a string")?;
-    decode_hex(text, 16).ok_or_else(|| "value must be 32 lowercase hexadecimal characters".to_owned())
+    decode_hex(text, 16)
+        .ok_or_else(|| "value must be 32 lowercase hexadecimal characters".to_owned())
 }
 
 pub(super) fn hex64_from_value(value: &Value) -> Result<[u8; 64], String> {
     let text = value.as_str().ok_or("value must be a string")?;
-    decode_hex(text, 64).ok_or_else(|| "value must be 128 lowercase hexadecimal characters".to_owned())
+    decode_hex(text, 64)
+        .ok_or_else(|| "value must be 128 lowercase hexadecimal characters".to_owned())
 }
 
 fn decode_hex<const N: usize>(text: &str, length: usize) -> Option<[u8; N]> {
@@ -1350,7 +1409,10 @@ pub(super) fn output_descriptor(
     HandlerError,
 > {
     let object = value.as_object().expect("validator checked output");
-    let path = object["path"].as_str().expect("validator checked path").to_owned();
+    let path = object["path"]
+        .as_str()
+        .expect("validator checked path")
+        .to_owned();
     let policy = reader::publication_policy(object["publication_policy"].as_str())
         .map_err(|_| HandlerError::invalid_params("publication_policy is invalid"))?;
     let budget = result_budget(&object["result_budget"])?;
@@ -1595,7 +1657,10 @@ mod tests {
     /// One complete maintenance.remove windows_housekeeping entry
     /// (the exact list row shape); artifact and problem are included
     /// only when requested, exactly like maintenance.list emits them.
-    fn housekeeping_remove_entry(artifact: Option<Value>, problem: Option<Value>) -> Map<String, Value> {
+    fn housekeeping_remove_entry(
+        artifact: Option<Value>,
+        problem: Option<Value>,
+    ) -> Map<String, Value> {
         let mut entry = json!({
             "kind": "windows_housekeeping",
             "directory": "/tmp/probe",

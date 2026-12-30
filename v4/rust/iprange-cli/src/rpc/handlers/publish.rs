@@ -1,9 +1,6 @@
 //! Immutable current-feed publication handler.
 
-use iprange_livedb::publication::{
-    CleanupArtifacts, PublicationResult,
-    PublicationStatus,
-};
+use iprange_livedb::publication::{CleanupArtifacts, PublicationResult, PublicationStatus};
 use iprange_livedb::{
     create_immutable_feed_v4, create_immutable_feed_v6, FeedName, ImmutableFeedBudget,
     ImmutableFeedReport, ImmutableFeedResult, Ipv4Key, Ipv6Key,
@@ -265,11 +262,6 @@ fn publication_cleanup(value: &CleanupArtifacts) -> Value {
         "artifacts": value.iter().map(lifecycle::cleanup_artifact).collect::<Vec<_>>(),
     })
 }
-
-
-
-
-
 
 struct ParsedTextInput {
     paths: Vec<String>,

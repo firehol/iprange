@@ -75,8 +75,8 @@ fn create_membership(path: &Path) {
         ValueTag::new(b"feeds").unwrap(),
         1,
         &CancellationToken::new(),
-            true,
-        )
+        true,
+    )
     .unwrap();
 }
 
@@ -115,11 +115,13 @@ fn same_names_merge_globally_and_all_set_outputs_are_exact_v4_files() {
     create_membership(&a_path);
     let mut writer = LiveWriter::open(&a_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "x", &[(0, 9)]);
+    writer = LiveWriter::open(&a_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "y", &[(20, 29)]);
     writer.close().unwrap();
     create_membership(&b_path);
     let mut writer = LiveWriter::open(&b_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "y", &[(5, 14)]);
+    writer = LiveWriter::open(&b_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "z", &[(8, 22)]);
     writer.close().unwrap();
 
@@ -399,7 +401,9 @@ fn algebra_ignores_boundaries_owned_only_by_unselected_feeds() {
     create_membership(&source_path);
     let mut writer = LiveWriter::open(&source_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "selected", &[(0, 39)]);
+    writer = LiveWriter::open(&source_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "noise-a", &[(10, 19)]);
+    writer = LiveWriter::open(&source_path, transaction_budget(), &cancellation).unwrap();
     add_feed(&mut writer, "noise-b", &[(20, 29)]);
     writer.close().unwrap();
 
@@ -549,11 +553,7 @@ fn algebra_publish_follows_the_process_switch() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&on_path)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(&on_path).unwrap().permissions().mode() & 0o777;
         assert_eq!(
             mode, 0o600,
             "switch-on algebra output mode {mode:o}, want 0600 under umask 0"
@@ -580,16 +580,14 @@ fn algebra_publish_follows_the_process_switch() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = fs::metadata(&off_path)
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o777;
+        let mode = fs::metadata(&off_path).unwrap().permissions().mode() & 0o777;
         assert_ne!(mode, 0o600, "switch-off algebra output forced mode 0600");
     }
 
     #[cfg(unix)]
-    unsafe { algebra_test_umask(mask) };
+    unsafe {
+        algebra_test_umask(mask)
+    };
     match previous {
         Some(value) => std::env::set_var("IPRANGE_CREATOR_ONLY", value),
         None => std::env::remove_var("IPRANGE_CREATOR_ONLY"),

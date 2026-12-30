@@ -159,6 +159,8 @@ fn maximum_metadata_uses_the_exact_minimum_heap_budget() {
         Some(&payload[..])
     );
     drop(recovered);
+    writer =
+        LiveWriter::open(&files.main, budget(STORED_BOUND), &CancellationToken::new()).unwrap();
 
     assert!(writer.clear_metadata_json(&cancellation).unwrap());
     assert_eq!(
@@ -173,6 +175,8 @@ fn maximum_metadata_uses_the_exact_minimum_heap_budget() {
     assert_eq!(current.metadata_json().unwrap(), None);
     pinned.close().unwrap();
     current.close().unwrap();
+    writer =
+        LiveWriter::open(&files.main, budget(STORED_BOUND), &CancellationToken::new()).unwrap();
 
     assert!(matches!(
         writer

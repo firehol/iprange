@@ -1,13 +1,10 @@
-// Physical commit preparation and alternate-meta publication (Rust
-// writer_core/publication.rs). Publish is the exact physical sequence:
-// shrink-or-retain to the committed extent, flush the data pages, sync,
-// write the alternate meta page into the mapping, flush it, sync again,
-// then adopt the new generation as the proven-current base. The crash
-// points of the Rust sequence are preserved test-only via internal/fault.
-
+// Physical preparation and alternate-meta publication. Linux fsync covers
+// the shared pages, file growth and proof-bearing header together.
 package writer
 
 import (
+	"runtime"
+
 	"github.com/firehol/iprange/v4/go/internal/bootstrap"
 	"github.com/firehol/iprange/v4/go/internal/fault"
 	"github.com/firehol/iprange/v4/go/internal/format"
@@ -56,12 +53,27 @@ func (c *Core) StartDraft(nonce [16]byte) error {
 	if nonce == [16]byte{} {
 		return &format.Error{Code: format.CodeFormatInvalid, Detail: "commit nonce must be nonzero"}
 	}
-	draft, err := NewDraft(c.base.Meta, nonce)
+	draft, err := c.newDraft(nonce)
 	if err != nil {
 		return err
 	}
 	c.draft = draft
 	return nil
+}
+
+func (c *Core) newDraft(nonce [16]byte) (*Draft, error) {
+	d, err := NewDraft(c.base.Meta, nonce)
+	if err != nil {
+		return nil, err
+	}
+	p, err := c.SelectedHeader()
+	if err != nil {
+		return nil, err
+	}
+	if err = d.proof.Counts.Read(p); err != nil {
+		return nil, err
+	}
+	return d, nil
 }
 
 // BeginDraft starts one COW draft over the committed generation and
@@ -177,14 +189,16 @@ func (c *Core) Publish(checkpoint func() error) PublishResult {
 	if err := c.m.Shrink(committedBytes); err != nil {
 		return PublishResult{Status: PublishBeforePublication, Err: err}
 	}
-	dataOffset := uint64(2 * format.PageSize)
-	if committedBytes > dataOffset {
-		if err := c.m.FlushRange(dataOffset, committedBytes-dataOffset); err != nil {
+	if runtime.GOOS != "linux" {
+		dataOffset := uint64(2 * format.PageSize)
+		if committedBytes > dataOffset {
+			if err := c.m.FlushRange(dataOffset, committedBytes-dataOffset); err != nil {
+				return PublishResult{Status: PublishBeforePublication, Err: err}
+			}
+		}
+		if err := c.m.SyncFile(); err != nil {
 			return PublishResult{Status: PublishBeforePublication, Err: err}
 		}
-	}
-	if err := c.m.SyncFile(); err != nil {
-		return PublishResult{Status: PublishBeforePublication, Err: err}
 	}
 	fault.Crash("commit.after_private_sync")
 	if checkpoint != nil {
@@ -199,15 +213,17 @@ func (c *Core) Publish(checkpoint func() error) PublishResult {
 	if err != nil {
 		return c.outcomeUnknown(err)
 	}
-	if err := meta.EncodeMapped(page); err != nil {
+	if err := meta.EncodeClose(page, &c.draft.proof); err != nil {
 		return c.outcomeUnknown(err)
 	}
 	fault.Crash("commit.after_meta_write")
 	if err := fault.Fail("commit.after_meta_write"); err != nil {
 		return c.outcomeUnknown(err)
 	}
-	if err := c.m.FlushPage(uint32(target)); err != nil {
-		return c.outcomeUnknown(err)
+	if runtime.GOOS != "linux" {
+		if err := c.m.FlushPage(uint32(target)); err != nil {
+			return c.outcomeUnknown(err)
+		}
 	}
 	if err := c.m.SyncFile(); err != nil {
 		return c.outcomeUnknown(err)

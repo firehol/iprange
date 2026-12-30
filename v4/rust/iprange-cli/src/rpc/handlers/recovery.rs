@@ -14,9 +14,9 @@ use iprange_livedb::error::Error;
 use iprange_livedb::recovery::{
     inspect_recovery_candidates, recover_immutable, recover_live, recover_offline,
     OfflineQuiescenceCertification, RecoveryCandidate, RecoveryCandidateLabel,
-    RecoveryInspectionMode, RecoveryLogicalCounts, RecoveryPageCounts,
-    RecoveryPreparationFailure, RecoveryReport, RecoveryResult, RecoveryScratchAttempt,
-    RecoverySink, RecoverySinkControl, RecoveryUnknownEnvelope,
+    RecoveryInspectionMode, RecoveryLogicalCounts, RecoveryPageCounts, RecoveryPreparationFailure,
+    RecoveryReport, RecoveryResult, RecoveryScratchAttempt, RecoverySink, RecoverySinkControl,
+    RecoveryUnknownEnvelope,
 };
 use iprange_livedb::validation::{
     LocalFileIdentity, ValidationAddressFence, ValidationBudget, ValidationFailure,
@@ -36,7 +36,10 @@ use crate::io::export_writer::ExportWriter;
 // ---------------------------------------------------------------------------
 
 pub fn validate_validate(params: &Value) -> Result<(), String> {
-    let object = exact_object(params, &["path", "mode", "validation_budget", "findings_output"])?;
+    let object = exact_object(
+        params,
+        &["path", "mode", "validation_budget", "findings_output"],
+    )?;
     reader::validate_path(object["path"].as_str())?;
     let mode = object["mode"].as_object().ok_or("mode must be an object")?;
     match mode.get("kind").and_then(Value::as_str) {
@@ -71,8 +74,7 @@ pub fn validate(state: &mut SessionState, params: Value) -> Result<Value, Handle
         "immutable_current" => ValidationMode::ImmutableCurrent,
         "live_current" => ValidationMode::LiveCurrent,
         _ => ValidationMode::OfflineCandidate(
-            candidate_from_value(&mode_value["candidate"])
-                .map_err(HandlerError::invalid_params)?,
+            candidate_from_value(&mode_value["candidate"]).map_err(HandlerError::invalid_params)?,
         ),
     };
     let budget = validation_budget(&object["validation_budget"])?;
@@ -89,7 +91,9 @@ pub fn validate(state: &mut SessionState, params: Value) -> Result<Value, Handle
         mode,
         &budget,
         &state.token(),
-        &mut FindingSink { writer: &mut writer },
+        &mut FindingSink {
+            writer: &mut writer,
+        },
     ) {
         Ok(result) => {
             let facts = writer.finish()?;
@@ -108,9 +112,14 @@ struct FindingSink<'a> {
 }
 
 impl ValidationSink for FindingSink<'_> {
-    fn finding(&mut self, finding: &ValidationFinding) -> iprange_livedb::error::Result<ValidationSinkControl> {
+    fn finding(
+        &mut self,
+        finding: &ValidationFinding,
+    ) -> iprange_livedb::error::Result<ValidationSinkControl> {
         let row = validation_finding_value(finding);
-        self.writer.write_line(&row.to_string(), 0).map_err(export_error)?;
+        self.writer
+            .write_line(&row.to_string(), 0)
+            .map_err(export_error)?;
         Ok(ValidationSinkControl::Continue)
     }
 }
@@ -142,11 +151,7 @@ pub fn validate_recovery_inspect(params: &Value) -> Result<(), String> {
     reader::validate_path(object["path"].as_str())?;
     match object["mode"].as_str() {
         Some("immutable") | Some("live") | Some("caller_certified_offline") => {}
-        _ => {
-            return Err(
-                "mode must be immutable, live, or caller_certified_offline".into(),
-            )
-        }
+        _ => return Err("mode must be immutable, live, or caller_certified_offline".into()),
     }
     validate_validation_budget(&object["validation_budget"])
 }
@@ -194,11 +199,7 @@ pub fn validate_recover(params: &Value) -> Result<(), String> {
     reader::validate_path(object["source_path"].as_str())?;
     match object["source_mode"].as_str() {
         Some("immutable") | Some("live") | Some("caller_certified_offline") => {}
-        _ => {
-            return Err(
-                "source_mode must be immutable, live, or caller_certified_offline".into(),
-            )
-        }
+        _ => return Err("source_mode must be immutable, live, or caller_certified_offline".into()),
     }
     object["candidate"]
         .as_object()
@@ -211,11 +212,18 @@ pub fn validate_recover(params: &Value) -> Result<(), String> {
 
 pub fn recover(state: &mut SessionState, params: Value) -> Result<Value, HandlerError> {
     let object = params.as_object().expect("validator checked object");
-    let source_path = object["source_path"].as_str().expect("validator checked path");
+    let source_path = object["source_path"]
+        .as_str()
+        .expect("validator checked path");
     require_existing_path(source_path)?;
-    let source_mode = object["source_mode"].as_str().expect("validator checked mode");
-    let candidate = candidate_from_value(&object["candidate"]).map_err(HandlerError::invalid_params)?;
-    let destination = object["destination"].as_str().expect("validator checked path");
+    let source_mode = object["source_mode"]
+        .as_str()
+        .expect("validator checked mode");
+    let candidate =
+        candidate_from_value(&object["candidate"]).map_err(HandlerError::invalid_params)?;
+    let destination = object["destination"]
+        .as_str()
+        .expect("validator checked path");
     let budget = recovery_budget(&object["recovery_budget"])?;
     let (report_path, policy, result_budget) =
         maintenance::output_descriptor(&object["report_output"])?;
@@ -225,7 +233,9 @@ pub fn recover(state: &mut SessionState, params: Value) -> Result<Value, Handler
         &result_budget,
         crate::io::export_writer::source_is_creator_only(Path::new(source_path)),
     )?;
-    let mut sink = EnvelopeSink { writer: &mut writer };
+    let mut sink = EnvelopeSink {
+        writer: &mut writer,
+    };
     let outcome = match source_mode {
         "immutable" => recover_immutable(
             source_path,
@@ -259,10 +269,7 @@ pub fn recover(state: &mut SessionState, params: Value) -> Result<Value, Handler
     }
 }
 
-fn recover_success(
-    result: RecoveryResult,
-    writer: ExportWriter,
-) -> Result<Value, HandlerError> {
+fn recover_success(result: RecoveryResult, writer: ExportWriter) -> Result<Value, HandlerError> {
     // The report file is published before the publication-cause check so a
     // damaged publication still reports the completed report facts.
     let facts = writer.finish()?;
@@ -300,9 +307,14 @@ struct EnvelopeSink<'a> {
 }
 
 impl RecoverySink for EnvelopeSink<'_> {
-    fn unknown(&mut self, envelope: &RecoveryUnknownEnvelope) -> iprange_livedb::error::Result<RecoverySinkControl> {
+    fn unknown(
+        &mut self,
+        envelope: &RecoveryUnknownEnvelope,
+    ) -> iprange_livedb::error::Result<RecoverySinkControl> {
         let row = unknown_envelope_value(envelope);
-        self.writer.write_line(&row.to_string(), 0).map_err(export_error)?;
+        self.writer
+            .write_line(&row.to_string(), 0)
+            .map_err(export_error)?;
         Ok(RecoverySinkControl::Continue)
     }
 }
@@ -681,7 +693,12 @@ pub(super) fn validate_recovery_budget(value: &Value) -> Result<(), String> {
 /// no directory) or fully enabled (nonzero limits plus directory),
 /// exactly as iprange-jsonrpc-v1.md describes.
 fn scratch_budget_fields(value: &Value, recovery: bool) -> Result<(), String> {
-    let mut required = vec!["max_heap_bytes", "max_open_files", "max_scratch_bytes", "max_scratch_files"];
+    let mut required = vec![
+        "max_heap_bytes",
+        "max_open_files",
+        "max_scratch_bytes",
+        "max_scratch_files",
+    ];
     if recovery {
         required.push("max_output_pages");
     }
@@ -730,7 +747,9 @@ pub(super) fn validation_budget(value: &Value) -> Result<ValidationBudget, Handl
     })
 }
 
-pub(super) fn recovery_budget(value: &Value) -> Result<iprange_livedb::recovery::RecoveryBudget, HandlerError> {
+pub(super) fn recovery_budget(
+    value: &Value,
+) -> Result<iprange_livedb::recovery::RecoveryBudget, HandlerError> {
     let object = value.as_object().expect("validator checked budget");
     Ok(iprange_livedb::recovery::RecoveryBudget {
         max_heap_bytes: reader::u64_string(object["max_heap_bytes"].as_str())
@@ -772,7 +791,10 @@ fn require_existing_path(path: &str) -> Result<(), HandlerError> {
     }
 }
 
-fn exact_object<'a>(value: &'a Value, fields: &[&str]) -> Result<&'a serde_json::Map<String, Value>, String> {
+fn exact_object<'a>(
+    value: &'a Value,
+    fields: &[&str],
+) -> Result<&'a serde_json::Map<String, Value>, String> {
     let object = value.as_object().ok_or("params must be an object")?;
     maintenance::exact_fields(object, fields)?;
     Ok(object)

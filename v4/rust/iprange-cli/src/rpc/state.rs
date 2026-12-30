@@ -86,7 +86,6 @@ impl ReaderValue {
         }
     }
 
-
     pub fn lookup_network_enrichment_v1_v4(
         &self,
         address: Ipv4Key,
@@ -231,10 +230,7 @@ pub struct ConnectionState {
     /// identities captured at open (path plus device/inode), so a
     /// reader whose source pathname or sidecar was renamed is still
     /// refused (same-file guard).
-    pub reader_paths: HashMap<
-        String,
-        crate::rpc::handlers::output::SourceIdentities,
-    >,
+    pub reader_paths: HashMap<String, crate::rpc::handlers::output::SourceIdentities>,
     pub closed_readers: HashMap<String, ()>,
     pub cursors: HashMap<String, CursorValue>,
     pub closed_cursors: HashMap<String, ()>,
@@ -252,12 +248,20 @@ pub struct ConnectionState {
 impl ConnectionState {
     /// Record one closed reader handle as a bounded FIFO tombstone.
     pub fn record_closed_reader(&mut self, handle: String) {
-        record_closed(&mut self.closed_readers, &mut self.closed_reader_order, handle);
+        record_closed(
+            &mut self.closed_readers,
+            &mut self.closed_reader_order,
+            handle,
+        );
     }
 
     /// Record one closed cursor handle as a bounded FIFO tombstone.
     pub fn record_closed_cursor(&mut self, handle: String) {
-        record_closed(&mut self.closed_cursors, &mut self.closed_cursor_order, handle);
+        record_closed(
+            &mut self.closed_cursors,
+            &mut self.closed_cursor_order,
+            handle,
+        );
     }
 
     /// Transport-shutdown cleanup: drop every cursor checkpoint and
@@ -319,11 +323,7 @@ impl ConnectionState {
 
 /// Insert one tombstone and FIFO-evict the oldest entry of the family
 /// when the bound is exceeded.
-fn record_closed(
-    map: &mut HashMap<String, ()>,
-    order: &mut VecDeque<String>,
-    handle: String,
-) {
+fn record_closed(map: &mut HashMap<String, ()>, order: &mut VecDeque<String>, handle: String) {
     map.insert(handle.clone(), ());
     order.push_back(handle);
     while order.len() > CLOSED_TOMBSTONE_CAP {

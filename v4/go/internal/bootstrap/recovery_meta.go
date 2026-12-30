@@ -11,7 +11,10 @@ package bootstrap
 // generation order while its structural defects keep it from being a
 // recoverable candidate.
 
-import "github.com/firehol/iprange/v4/go/internal/format"
+import (
+	"crypto/sha256"
+	"github.com/firehol/iprange/v4/go/internal/format"
+)
 
 // RecoveryMetaState is the two-stage classification of one raw meta
 // page (Rust RecoveryMetaState: order Result + recovery Result).
@@ -22,6 +25,7 @@ import "github.com/firehol/iprange/v4/go/internal/format"
 // validation report already uses (Magic -> MetaUnavailable, every
 // other problem -> MetaInvalid).
 type RecoveryMetaState struct {
+	proof         [32]byte
 	Order         format.Meta
 	OrderValid    bool
 	MagicOk       bool
@@ -38,6 +42,7 @@ func ClassifyRecoveryMeta(page []byte) RecoveryMetaState {
 	if !ok {
 		return state
 	}
+	state.proof = sha256.Sum256(page)
 	state.Order = meta
 	state.OrderValid = meta.TxnID != 0 && !allZero16(meta.CommitNonce)
 	if !state.OrderValid {

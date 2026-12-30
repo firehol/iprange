@@ -144,6 +144,8 @@ fn validate_offline<S: ValidationSink>(
     let mut context = context::Context::new(&mapping, meta, budget, cancellation, sink)
         .map_err(|cause| failure(cause, ValidationProgress::new()))?;
     let scan = crate::worker::probe_source(&mapping, || {
+        context.counts =
+            crate::owner_counts::Counts::read(mapping.page(u32::from(candidate.meta_page), 2)?)?;
         context
             .reserve_allocator_pages()
             .and_then(|()| validate_selected(&mut context))
@@ -155,6 +157,12 @@ fn validate_offline<S: ValidationSink>(
     }
     if let Err(cause) = verification {
         return Err(failure(cause, progress));
+    }
+    if progress.finding_count == 0 {
+        crate::close_proof::verify_source(&source.file, candidate.meta_page, &mut || {
+            cancellation.check()
+        })
+        .map_err(|cause| failure(cause, progress.clone()))?;
     }
     Ok(ValidationResult {
         valid: progress.finding_count == 0,
@@ -207,7 +215,8 @@ fn validate_live_selected<S: ValidationSink>(
     cancellation: &CancellationToken,
     sink: &mut S,
 ) -> std::result::Result<ValidationResult, ValidationFailure> {
-    let meta = *source.meta;
+    let mut source = source;
+    let meta = source.meta.header;
     let file_identity = source.public_identity();
     let mapping = match validation_mapping(&source.file, meta) {
         Ok(mapping) => mapping,
@@ -232,6 +241,7 @@ fn validate_live_selected<S: ValidationSink>(
         }
     };
     let scan = crate::worker::probe_source(&mapping, || {
+        context.counts = std::mem::take(&mut source.meta.counts);
         context
             .reserve_allocator_pages()
             .and_then(|()| validate_selected(&mut context))
@@ -280,7 +290,7 @@ fn validate_immutable<S: ValidationSink>(
     let source = ImmutableSource::open(path, cancellation)
         .map_err(|cause| failure(cause, ValidationProgress::new()))?;
     let bootstrap =
-        match database_file::bootstrap_file_faultable(&source.file, OpenMode::ImmutableReader) {
+        match database_file::bootstrap_headers_faultable(&source.file, OpenMode::ImmutableReader) {
             Ok(bootstrap) => bootstrap,
             Err(Error::Format(problem)) => {
                 require_bound_source_available(&source)
@@ -297,6 +307,9 @@ fn validate_immutable<S: ValidationSink>(
     let mut context = context::Context::new(&mapping, bootstrap.meta, budget, cancellation, sink)
         .map_err(|cause| failure(cause, ValidationProgress::new()))?;
     let scan = crate::worker::probe_source(&mapping, || {
+        context.counts = crate::owner_counts::Counts::read(
+            mapping.page(u32::from(bootstrap.selected_meta_page), 2)?,
+        )?;
         context
             .reserve_allocator_pages()
             .and_then(|()| validate_selected(&mut context))
@@ -308,6 +321,12 @@ fn validate_immutable<S: ValidationSink>(
     }
     if let Err(cause) = verification {
         return Err(failure(cause, progress));
+    }
+    if progress.finding_count == 0 {
+        crate::close_proof::verify_source(&source.file, bootstrap.selected_meta_page, &mut || {
+            cancellation.check()
+        })
+        .map_err(|cause| failure(cause, progress.clone()))?;
     }
     Ok(ValidationResult {
         valid: progress.finding_count == 0,

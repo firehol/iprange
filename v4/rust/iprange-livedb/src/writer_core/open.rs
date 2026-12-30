@@ -10,6 +10,10 @@ use crate::error::Result;
 use super::{WriterCore, WriterInfo};
 
 impl WriterCore {
+    pub(crate) fn database_id(file: &File) -> Result<[u8; 16]> {
+        database_file::database_id_from_file_faultable(file)
+    }
+
     pub(crate) fn map_writer(
         file: File,
         max_heap_bytes: u64,
@@ -32,11 +36,31 @@ impl WriterCore {
         Ok(self.base_info())
     }
 
-    pub(crate) fn trim_committed_tail(&mut self) -> Result<()> {
+    pub(crate) fn selected_header(&self) -> Result<crate::mapping::PageView<'_>> {
+        self.mapping
+            .page(u32::from(self.base.selected_meta_page), 2)
+    }
+
+    pub(crate) fn trim_committed_tail(
+        &mut self,
+        confirmed: bool,
+        cancel: &crate::CancellationToken,
+    ) -> Result<()> {
         let excess = self.base.physical_bytes != self.base.committed_bytes;
         // A crash can leave a visible but unsynced header. Its predecessor
         // may still need the retired pages, even if both lengths match.
-        if excess || self.base.meta.retirement_root != 0 {
+        let revised = crate::close_proof::marked(self.selected_header()?);
+        if !confirmed && revised {
+            if self.mapping.len() != self.base.committed_bytes {
+                self.mapping.remap(self.base.committed_bytes)?;
+            }
+            crate::close_proof::verify_slot(
+                &self.mapping,
+                self.base.selected_meta_page,
+                &mut || cancel.check(),
+            )?;
+        }
+        if !confirmed && (revised || excess || self.base.meta.retirement_root != 0) {
             self.mapping.sync_file()?;
         }
         if excess {
@@ -81,7 +105,8 @@ fn writer_claim_follows_growth_and_shrink_while_waiting() {
     for (txn, pages, slot) in [(2, 5, 0), (3, 2, 1)] {
         publish(txn, pages, slot);
         core.select_committed().unwrap();
-        core.trim_committed_tail().unwrap();
+        core.trim_committed_tail(false, &crate::CancellationToken::new())
+            .unwrap();
         assert_eq!(core.mapping.len(), pages * PAGE_SIZE as u64);
     }
 }
