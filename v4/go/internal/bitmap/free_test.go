@@ -348,3 +348,35 @@ func TestPendingPairCannotHideProtectedMappedBit(t *testing.T) {
 		t.Fatal("protected mapped bit accepted")
 	}
 }
+
+func TestShrinkAcrossLeafBoundary(t *testing.T) {
+	m := newBitmapMemoryStore(2)
+	var root uint32
+	limit := uint64(LeafBits) + 1
+	for _, bit := range []uint32{64, uint32(limit - 1)} {
+		if err := SetFree(m, &root, limit, bit, tree.NewRetiredPages()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.sealCurrent(); err != nil {
+		t.Fatal(err)
+	}
+	old := root
+	m.txn++
+	retired := tree.NewRetiredPages()
+	if ok, err := TakeTail(m, &root, limit, retired); !ok || err != nil {
+		t.Fatalf("tail %v %v", ok, err)
+	}
+	if err := LowerRoot(m, &root, limit, retired); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := TakeTail(m, &root, limit-1, retired); ok || err != nil {
+		t.Fatalf("occupied tail %v %v", ok, err)
+	}
+	if bit, ok, err := TakeFree(m, &root, limit-1, retired, &FreeCursor{}); bit != 64 || !ok || err != nil || root != 0 {
+		t.Fatalf("survivor %d %v %v root %d", bit, ok, err, root)
+	}
+	if ok, err := TakeTail(m, &old, limit, tree.NewRetiredPages()); !ok || err != nil {
+		t.Fatalf("old tail %v %v", ok, err)
+	}
+}

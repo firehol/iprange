@@ -177,7 +177,7 @@ func beginExactDirectState(h mutationHost, workflow WorkflowKind, cancellation *
 	if err := cancellation.check(); err != nil {
 		return nil, publicError(err)
 	}
-	if err := h.coreOf().BeginRangeWorkflow(); err != nil {
+	if err := h.coreOf().BeginRangeWorkflowChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	edit, err := h.coreOf().BindEdit()

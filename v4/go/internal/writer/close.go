@@ -28,6 +28,11 @@ func (p ClosePlan) TransactionID() uint64 { return p.selected.Meta.TxnID }
 // and a draft with a committed generation different from the base is
 // WrongMode (the generation advanced before abort cleanup).
 func (c *Core) PrepareClose() (ClosePlan, error) {
+	if c.m.Size() == 0 {
+		if err := c.m.RestoreForClose(); err != nil {
+			return ClosePlan{}, err
+		}
+	}
 	physical, err := c.m.FileSize()
 	if err != nil {
 		return ClosePlan{}, err
@@ -49,6 +54,11 @@ func (c *Core) PrepareClose() (ClosePlan, error) {
 	}
 	if c.draft != nil && selected.Meta != c.base.Meta {
 		return ClosePlan{}, &format.Error{Code: format.CodeWrongState, Detail: "committed generation changed before abort cleanup"}
+	}
+	if c.m.Size() < selected.CommittedBytes {
+		if err := c.m.Remap(selected.CommittedBytes); err != nil {
+			return ClosePlan{}, err
+		}
 	}
 	if selected.Meta != c.base.Meta {
 		if err := c.m.VerifyClose(selected.SelectedMetaPage, nil); err != nil {

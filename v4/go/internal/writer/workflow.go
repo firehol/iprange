@@ -53,11 +53,12 @@ func (c *Core) AbandonOperation() {
 // whose range tree is detached to a private empty tree (Rust
 // WriterCore::begin_range_workflow; the new transaction is undone when
 // the workflow start fails).
-func (c *Core) BeginRangeWorkflow() error {
+func (c *Core) BeginRangeWorkflow() error { return c.BeginRangeWorkflowChecked(nil) }
+func (c *Core) BeginRangeWorkflowChecked(check func() error) error {
 	if err := c.requireHealthy(); err != nil {
 		return err
 	}
-	if err := c.BeginDraft(); err != nil {
+	if _, err := c.BeginTransactionChecked(check); err != nil {
 		return err
 	}
 	if err := c.draft.beginRangeWorkflow(); err != nil {
@@ -69,11 +70,12 @@ func (c *Core) BeginRangeWorkflow() error {
 
 // BeginMembershipWorkflow starts one exact membership workflow (Rust
 // WriterCore::begin_membership_workflow).
-func (c *Core) BeginMembershipWorkflow() error {
+func (c *Core) BeginMembershipWorkflow() error { return c.BeginMembershipWorkflowChecked(nil) }
+func (c *Core) BeginMembershipWorkflowChecked(check func() error) error {
 	if err := c.requireHealthy(); err != nil {
 		return err
 	}
-	if err := c.BeginDraft(); err != nil {
+	if _, err := c.BeginTransactionChecked(check); err != nil {
 		return err
 	}
 	if err := c.draft.beginMembershipWorkflow(); err != nil {

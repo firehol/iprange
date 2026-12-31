@@ -177,7 +177,7 @@ func OpenLiveWriter(path string, budget writer.PageBudget, namespace func(clean 
 	if err := sidecar.unlockGate(); err != nil {
 		return fail(err)
 	}
-	return &LiveWriter{
+	w := &LiveWriter{
 		core:              core,
 		mainPath:          path,
 		mainIdentity:      mainIdentity,
@@ -186,7 +186,9 @@ func OpenLiveWriter(path string, budget writer.PageBudget, namespace func(clean 
 		sidecar:           sidecar,
 		state:             LiveWriterHealthy,
 		ownerPID:          currentPID,
-	}, nil
+	}
+	core.SetDraftRecycler(w.recycleDraft)
+	return w, nil
 }
 
 // BaseInfo reports the selected committed generation (Rust
@@ -275,17 +277,16 @@ func (w *LiveWriter) MetadataJSON() ([]byte, bool, error) {
 // BeginDirect draws the commit nonce and starts one COW draft over the
 // committed generation (Rust begin_direct_transaction: cancellation
 // check, require_healthy, the direct value-kind gate, then
-// WriterCore::begin_transaction; Go has no per-transaction cancellation
-// token because the public Go surface passes no cancellation to
-// BeginDirect, so the check is structurally closed).
-func (w *LiveWriter) BeginDirect() error {
+// WriterCore::begin_transaction).
+func (w *LiveWriter) BeginDirect() error { return w.BeginDirectChecked(nil) }
+func (w *LiveWriter) BeginDirectChecked(check func() error) error {
 	if err := w.requireHealthy(); err != nil {
 		return err
 	}
 	if w.core.BaseInfo().ValueKind != format.ValueKindDirect {
 		return &format.Error{Code: format.CodeWrongValueKind, Detail: "direct transaction requires a direct database"}
 	}
-	_, err := w.core.BeginTransaction()
+	_, err := w.core.BeginTransactionChecked(check)
 	return err
 }
 
@@ -483,6 +484,10 @@ func (w *LiveWriter) finishCommitLocked(attempt writer.CommitAttempt, check func
 	result := w.commitLocked(check)
 	switch result.Status {
 	case writer.PublishCommitted:
+		if result.Err != nil {
+			w.state = LiveWriterUnusable
+			return w.failedResult(attempt, CommitCommitted, result.Err)
+		}
 		return LiveCommitResult{
 			AttemptedDatabaseID:    attempt.DatabaseID,
 			DirectoryIdentity:      w.directoryIdentity,
@@ -562,7 +567,7 @@ func (w *LiveWriter) finishPublication(result *LiveCommitResult) {
 
 func (w *LiveWriter) failedResult(attempt writer.CommitAttempt, durability CommitDurability, cause error) LiveCommitResult {
 	cleanup := cleanArtifacts()
-	if w.core.HasDraft() {
+	if w.core.HasDraft() || durability == CommitCommitted {
 		cleanup = w.unpublishedTailCleanup(errorCodeOf(cause))
 	}
 	coordination := CoordinationCleanupNone

@@ -83,7 +83,7 @@ func beginStructuredTransaction(h mutationHost, cancellation *CancellationToken)
 	if h.coreOf().BaseInfo().ValueKind != format.ValueKindStructured {
 		return nil, &Error{Code: format.CodeWrongValueKind, Detail: "structured transaction requires a structured database"}
 	}
-	nonce, err := h.coreOf().BeginTransaction()
+	nonce, err := h.coreOf().BeginTransactionChecked(cancellation.check)
 	if err != nil {
 		return nil, publicError(err)
 	}

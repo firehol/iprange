@@ -496,7 +496,14 @@ does not prove cross-read compatibility.
 metadata, scheduling, and text artifacts. The engine owns durable IP interval
 state and exact transformations.
 
-The Phase-1 SDK integration is:
+Decision 182A supersedes the original immutable current-feed target.
+The ingester keeps a live membership file per feed. Verified edits and
+the feed descriptor commit together. Complete normalization and algebra
+can produce private immutable inputs. First-seen and recent-removal maps
+stay separate. Different database generations require application-level
+identity checks and recovery.
+
+The original Phase-1 SDK integration was:
 
 1. download and parse feed streams, potentially in parallel, without requiring
    caller-side sorting or normalization, directly into one immutable current-feed
@@ -718,3 +725,12 @@ through the removal sink's optional addition method. Report only newly
 covered addresses, before commit, in address order. Do not rely on an
 ordering between additions and buffered removals. A sink error aborts
 the refresh. No additional disk state, C ABI or wire record is required.
+
+### Rust live mapping access advice (187A)
+
+LiveReader and LiveWriter offer opt-in `open_random_access` for
+sparse access. It requests Linux MADV_RANDOM on the handle's main
+mapping. Writer remaps retain the hint. Unavailable or rejected advice
+does not affect open, close, transaction or durability semantics.
+Ordinary handles, other processes, file formats and wire contracts are
+unchanged. Batch policy belongs to the caller.

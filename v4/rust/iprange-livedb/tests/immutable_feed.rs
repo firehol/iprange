@@ -88,6 +88,15 @@ fn unordered_ipv4_input_is_normalized_in_one_published_file() {
     assert_eq!(result.report.addresses, Cardinality129::from_u64(21));
 
     let reader = ImmutableReader::open(&path).unwrap();
+    let mut normalized = ranges.to_vec();
+    iprange_livedb::normalize_ranges_v4(&mut normalized).unwrap();
+    let mut disk = reader
+        .feed_range_cursor_v4("source", RangeDirection::Forward)
+        .unwrap();
+    for interval in normalized {
+        assert_eq!(disk.next_range().unwrap(), Some(interval));
+    }
+    assert_eq!(disk.next_range().unwrap(), None);
     let mut all = reader
         .membership_cursor_v4(RangeDirection::Backward)
         .unwrap();

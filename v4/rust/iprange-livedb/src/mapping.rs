@@ -24,6 +24,7 @@ pub(crate) struct Mapping {
     map: Option<MmapRaw>,
     len: usize,
     access: Access,
+    random_access: bool,
     unreadable_pages: Option<Box<[u32]>>,
 }
 
@@ -63,6 +64,7 @@ impl Mapping {
             map,
             len,
             access,
+            random_access: false,
             unreadable_pages: None,
         })
     }
@@ -88,6 +90,7 @@ impl Mapping {
             map,
             len,
             access,
+            random_access: false,
             unreadable_pages: None,
         })
     }
@@ -293,10 +296,26 @@ impl Mapping {
         }
     }
 
+    pub(crate) fn advise_random(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(map) = self.map.as_ref() {
+            // A rejected performance hint must never fail publication.
+            let _ = map.advise(memmap2::Advice::Random);
+        }
+    }
+
+    pub(crate) fn retain_random_advice(&mut self) {
+        self.random_access = true;
+        self.advise_random();
+    }
+
     fn replace_map(&mut self, len: usize) -> Result<()> {
         match map_nonempty(self.file(), len, self.access) {
             Ok(map) => {
                 self.map = map;
+                if self.random_access {
+                    self.advise_random();
+                }
                 self.len = len;
                 crate::work::mapping_remap(1);
                 Ok(())
@@ -555,6 +574,36 @@ mod tests {
         assert!(ByteRange::new(LargeSource, beyond_u32, 0).is_none());
         assert!(ByteRange::new(LargeSource, 0, beyond_u32).is_none());
         assert!(ByteRange::new(LargeSource, u32::MAX as usize, 1).is_some());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn random_advice_survives_writer_remap() {
+        let (path, file) = TestFile::new();
+        let size = (3 * PAGE_SIZE) as u64;
+        file.set_len(size).unwrap();
+        let mut mapping = Mapping::read_write(file, size).unwrap();
+        let smaps = "/proc/self/smaps";
+        if !std::path::Path::new(smaps).exists() {
+            return;
+        }
+        let random = || {
+            let bytes = fs::read(smaps).unwrap();
+            let maps = String::from_utf8_lossy(&bytes);
+            let name = path.0.file_name().unwrap().to_str().unwrap();
+            let mut lines = maps.lines();
+            lines.find(|line| line.ends_with(name)).unwrap();
+            lines
+                .find(|line| line.starts_with("VmFlags:"))
+                .unwrap()
+                .split_whitespace()
+                .any(|flag| flag == "rr")
+        };
+        assert!(!random());
+        mapping.retain_random_advice();
+        assert!(random());
+        mapping.remap(size).unwrap();
+        assert!(random());
     }
 
     #[test]

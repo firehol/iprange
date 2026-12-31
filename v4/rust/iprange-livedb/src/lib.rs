@@ -168,8 +168,8 @@ pub use structured_value::{
     NetworkEnrichmentV1Location, NetworkEnrichmentV1Range, NetworkEnrichmentV1View,
 };
 pub use workflow::{
-    AddressRange, FirstSeenRemoval, FirstSeenRemovalSink, LogicalChange, WorkflowKind,
-    WorkflowReport,
+    normalize_ranges_v4, normalize_ranges_v6, AddressRange, FirstSeenRemoval, FirstSeenRemovalSink,
+    LogicalChange, WorkflowKind, WorkflowReport,
 };
 
 #[cfg(all(test, any(target_os = "linux", target_vendor = "apple", windows)))]

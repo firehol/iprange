@@ -158,3 +158,46 @@ func (w *LiveWriter) finishReclaim(prepared *writer.PreparedReclamation, cause e
 		Commit:           commit,
 	}, nil
 }
+
+func (w *LiveWriter) recycleDraft(check func() error) error {
+	bound, err := w.reuseBound(check)
+	if err == nil {
+		err = w.core.Recycle(bound, check)
+	}
+	if err != nil {
+		return w.abortAfter(err)
+	}
+	return nil
+}
+
+// Readers admitted after this scan can only pin the base or a successor.
+func (w *LiveWriter) reuseBound(check func() error) (bound uint64, err error) {
+	if err = w.sidecar.lockGateCancellable(LockExclusive, check); err != nil {
+		return
+	}
+	defer func() {
+		if cleanup := w.sidecar.unlockGate(); cleanup != nil {
+			w.state = LiveWriterUnusable
+			if err == nil {
+				err = cleanup
+			} else {
+				err = combineErrors(err, cleanup)
+			}
+		}
+	}()
+	if err = w.verifyPair(); err != nil {
+		return
+	}
+	if err = w.core.RequireUnchangedBase(); err != nil {
+		return
+	}
+	bound = w.core.BaseInfo().TransactionID
+	oldest, err := w.oldestReader(check)
+	if err != nil {
+		return
+	}
+	if oldest != nil {
+		bound = min(bound, *oldest)
+	}
+	return bound, w.verifyPair()
+}

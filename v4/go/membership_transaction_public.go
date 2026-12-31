@@ -86,11 +86,11 @@ type MembershipTransaction struct {
 // host core (Rust begin_<kind>_state): the kind gate runs before the
 // nonce draw. The caller checks cancellation and the host state first,
 // in the Rust order.
-func beginAdvancedTransaction(core *writer.Core, kind uint8, detail string) ([16]byte, error) {
+func beginAdvancedTransaction(core *writer.Core, kind uint8, detail string, check func() error) ([16]byte, error) {
 	if core.BaseInfo().ValueKind != kind {
 		return [16]byte{}, &Error{Code: format.CodeWrongValueKind, Detail: detail}
 	}
-	return core.BeginTransaction()
+	return core.BeginTransactionChecked(check)
 }
 
 // BeginMembershipTransaction begins one advanced membership transaction
@@ -109,7 +109,7 @@ func (w *LiveWriter) BeginMembershipTransaction(cancellation *CancellationToken)
 	if err := w.lw.Healthy(); err != nil {
 		return nil, publicError(err)
 	}
-	nonce, err := beginAdvancedTransaction(w.coreOf(), uint8(ValueKindMembership), "membership transaction requires a membership database")
+	nonce, err := beginAdvancedTransaction(w.coreOf(), uint8(ValueKindMembership), "membership transaction requires a membership database", cancellation.check)
 	if err != nil {
 		return nil, publicError(err)
 	}

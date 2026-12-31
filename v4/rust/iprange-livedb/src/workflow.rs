@@ -13,6 +13,17 @@ pub struct AddressRange<K> {
     pub to: K,
 }
 
+/// Sort and union overlapping or adjacent inclusive IPv4 ranges in place.
+/// A reversed interval returns an error before the input is modified.
+pub fn normalize_ranges_v4(ranges: &mut Vec<AddressRange<crate::Ipv4Key>>) -> Result<()> {
+    crate::range_mutation::normalize(ranges)
+}
+
+/// IPv6 counterpart of [`normalize_ranges_v4`].
+pub fn normalize_ranges_v6(ranges: &mut Vec<AddressRange<crate::Ipv6Key>>) -> Result<()> {
+    crate::range_mutation::normalize(ranges)
+}
+
 /// One first-seen interval removed by a complete refresh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FirstSeenRemoval<K> {

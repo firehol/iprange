@@ -48,7 +48,7 @@ pub(crate) fn delete_existing<C: Codec, S: Store>(
     retired: &mut RetiredPages,
 ) -> Result<()> {
     let target = locate::<C, S>(store, root, key, retired)?;
-    delete_target::<C, S>(store, root, target)
+    delete_target::<C, S>(store, root, retired, target)
 }
 
 pub(crate) fn remove_leaf_run<C, S, F>(
@@ -104,7 +104,10 @@ where
         u64::try_from(end - index).map_err(|_| Error::arithmetic_overflow("B+tree removed run"))?;
     if end - index == leaf.header.item_count {
         store.discard_private(leaf.page_number)?;
-        remove_empty_child::<C, S>(store, root, &leaf.path)?;
+        remove_empty_child::<C, S>(store, root, &leaf.path, &mut retired)?;
+        if !retired.as_slice().is_empty() {
+            return Err(Error::Corrupt("private B+tree run retired a page"));
+        }
     } else {
         let cell_len = C::fixed_cell_size(0).ok_or(Error::Unsupported(
             "B+tree run removal requires fixed leaf cells",
@@ -124,6 +127,7 @@ where
 pub(super) fn delete_target<C: Codec, S: Store>(
     store: &mut S,
     root: &mut u32,
+    retired: &mut RetiredPages,
     target: Target,
 ) -> Result<()> {
     if target.header.item_count > 1 {
@@ -131,7 +135,7 @@ pub(super) fn delete_target<C: Codec, S: Store>(
         return Ok(());
     }
     store.discard_private(target.page_number)?;
-    remove_empty_child::<C, S>(store, root, &target.path)
+    remove_empty_child::<C, S>(store, root, &target.path, retired)
 }
 
 fn locate<C: Codec, S: Store>(
@@ -172,6 +176,7 @@ fn remove_empty_child<C: Codec, S: Store>(
     store: &mut S,
     root: &mut u32,
     path: &Path,
+    retired: &mut RetiredPages,
 ) -> Result<()> {
     let mut depth = path.depth;
     if depth == 0 {
@@ -200,12 +205,26 @@ fn remove_empty_child<C: Codec, S: Store>(
         })?;
         let output_count = header.item_count - 1;
         if depth == 0 && output_count == 1 {
-            let child = store.inspect_page(frame.page_number, |page| {
-                let output = parse::<C, _>(page, target_txn, Some(header.level))?;
-                branch_child::<C, _>(page, &output, 0, store.page_limit())
-            })?;
-            *root = child;
-            store.discard_private(frame.page_number)?;
+            // A legal interior singleton cannot become the published root.
+            for level in (1..=header.level).rev() {
+                let next = store.inspect_page(*root, |page| {
+                    let output = parse::<C, _>(page, target_txn, Some(level))?;
+                    if output.item_count != 1 {
+                        return Ok(None);
+                    }
+                    Ok(Some((
+                        branch_child::<C, _>(page, &output, 0, store.page_limit())?,
+                        crate::page_header::born_txn(page) == target_txn,
+                    )))
+                })?;
+                let Some((child, private)) = next else { break };
+                if private {
+                    store.discard_private(*root)?;
+                } else {
+                    retired.push(*root)?;
+                }
+                *root = child;
+            }
             return Ok(());
         }
         if frame.index == 0 {

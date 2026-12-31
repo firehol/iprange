@@ -38,7 +38,8 @@ func DeleteExisting[T any](codec Codec[T], store Store, root *uint32, key Key, r
 	if !leaf.Exists {
 		return RetiredPages{}, corrupt("B+tree key disappeared during deletion")
 	}
-	return retired, DeleteTarget(codec, store, root, &Target{Path: leaf.Path, PageNumber: leaf.PageNumber, Header: leaf.Header, Index: leaf.Index})
+	err = DeleteTarget(codec, store, root, &retired, &Target{Path: leaf.Path, PageNumber: leaf.PageNumber, Header: leaf.Header, Index: leaf.Index})
+	return retired, err
 }
 
 // RemoveLeafRun removes every consecutive leaf record from index of the
@@ -100,8 +101,11 @@ func RemoveLeafRun[T any](codec Codec[T], store Store, root *uint32, key Key, in
 		if err := store.DiscardPrivate(leaf.PageNumber); err != nil {
 			return RemovedRun[T]{}, err
 		}
-		if err := removeEmptyChild(codec, store, root, &leaf.Path); err != nil {
+		if err := removeEmptyChild(codec, store, root, &leaf.Path, &retired); err != nil {
 			return RemovedRun[T]{}, err
+		}
+		if retired.Len() != 0 {
+			return RemovedRun[T]{}, corrupt("private B+tree run retired a page")
 		}
 	} else {
 		cellLen, ok := FixedCellSize(codec, 0)
@@ -133,14 +137,14 @@ func RemoveLeafRun[T any](codec Codec[T], store Store, root *uint32, key Key, in
 
 // DeleteTarget deletes one record from a private leaf, collapsing the tree
 // when the leaf or an ancestor becomes empty (Rust delete_target).
-func DeleteTarget[T any](codec Codec[T], store Store, root *uint32, target *Target) error {
+func DeleteTarget[T any](codec Codec[T], store Store, root *uint32, retired *RetiredPages, target *Target) error {
 	if target.Header.ItemCount > 1 {
 		return removeLeafRecord(codec, store, root, target)
 	}
 	if err := store.DiscardPrivate(target.PageNumber); err != nil {
 		return err
 	}
-	return removeEmptyChild(codec, store, root, &target.Path)
+	return removeEmptyChild(codec, store, root, &target.Path, retired)
 }
 
 func removeLeafRecord[T any](codec Codec[T], store Store, root *uint32, target *Target) error {
@@ -164,7 +168,7 @@ func removeLeafRecord[T any](codec Codec[T], store Store, root *uint32, target *
 	return PropagateFirst(codec, store, root, &target.Path, first)
 }
 
-func removeEmptyChild[T any](codec Codec[T], store Store, root *uint32, path *Path) error {
+func removeEmptyChild[T any](codec Codec[T], store Store, root *uint32, path *Path, retired *RetiredPages) error {
 	depth := path.Depth()
 	if depth == 0 {
 		*root = 0
@@ -204,20 +208,34 @@ func removeEmptyChild[T any](codec Codec[T], store Store, root *uint32, path *Pa
 		}
 		outputCount := int(header.ItemCount) - 1
 		if depth == 0 && outputCount == 1 {
-			page, err := store.Inspect(frame.PageNumber)
-			if err != nil {
-				return err
+			// A legal interior singleton cannot become the published root.
+			for level := header.Level; level > 0; level-- {
+				page, err := store.Inspect(*root)
+				if err != nil {
+					return err
+				}
+				output, err := parse(codec, page, targetTxn, level, true)
+				if err != nil {
+					return err
+				}
+				if output.ItemCount != 1 {
+					break
+				}
+				child, err := branchChild(codec, page, &output, 0, store.PageLimit())
+				if err != nil {
+					return err
+				}
+				if output.BornTxn == targetTxn {
+					err = store.DiscardPrivate(*root)
+				} else {
+					err = retired.Push(*root)
+				}
+				if err != nil {
+					return err
+				}
+				*root = child
 			}
-			output, err := parse(codec, page, targetTxn, header.Level, true)
-			if err != nil {
-				return err
-			}
-			child, err := branchChild(codec, page, &output, 0, store.PageLimit())
-			if err != nil {
-				return err
-			}
-			*root = child
-			return store.DiscardPrivate(frame.PageNumber)
+			return nil
 		}
 		if frame.Index == 0 {
 			first, err := FirstKey(codec, store, frame.PageNumber, header.Level)

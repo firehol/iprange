@@ -1103,3 +1103,44 @@ fn nested_assignment_work(count: u32) -> (u64, crate::work::Snapshot) {
     });
     (store.reads.get() + store.writes, work)
 }
+
+#[test]
+fn normalize_ranges_in_place() {
+    use crate::{normalize_ranges_v4, normalize_ranges_v6, AddressRange, Ipv4Key, Ipv6Key};
+    let range = |a, b| AddressRange {
+        from: Ipv4Key(a),
+        to: Ipv4Key(b),
+    };
+    let mut v = vec![
+        range(9, u32::MAX),
+        range(1, 4),
+        range(3, 8),
+        range(1, 4),
+        range(4, 4),
+    ];
+    let allocation = (v.as_ptr(), v.capacity());
+    normalize_ranges_v4(&mut v).unwrap();
+    assert_eq!(v, [range(1, u32::MAX)]);
+    assert_eq!(allocation, (v.as_ptr(), v.capacity()));
+    v.extend([range(0, 0), range(2, 1)]);
+    let copy = v.clone();
+    assert!(normalize_ranges_v4(&mut v).is_err());
+    assert_eq!(v, copy);
+    v.clear();
+    normalize_ranges_v4(&mut v).unwrap();
+    let a = Ipv6Key {
+        hi: 0,
+        lo: u64::MAX,
+    };
+    let b = Ipv6Key { hi: 1, lo: 0 };
+    let max = Ipv6Key {
+        hi: u64::MAX,
+        lo: u64::MAX,
+    };
+    let mut v = vec![
+        AddressRange { from: b, to: max },
+        AddressRange { from: a, to: a },
+    ];
+    normalize_ranges_v6(&mut v).unwrap();
+    assert_eq!(v, [AddressRange { from: a, to: max }]);
+}

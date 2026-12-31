@@ -48,7 +48,11 @@ impl LiveReaderCore {
         self.sidecar.requires_creator_only()
     }
 
-    pub(crate) fn open(path: &Path, cancellation: &CancellationToken) -> Result<Self> {
+    pub(crate) fn open(
+        path: &Path,
+        cancellation: &CancellationToken,
+        random_access: bool,
+    ) -> Result<Self> {
         live_lock::require_live_supported()?;
         cancellation.check()?;
         let main_path = path.to_path_buf();
@@ -75,6 +79,7 @@ impl LiveReaderCore {
             main_identity,
             &sidecar,
             cancellation,
+            random_access,
         );
         let (bootstrap, slot) = finish_with_cleanup(registration, sidecar.unlock_gate())?;
         let owner_identity = ProcessIdentity::capture();
@@ -208,10 +213,14 @@ fn register(
     main_identity: Identity,
     sidecar: &Sidecar,
     cancellation: &CancellationToken,
+    random_access: bool,
 ) -> Result<(crate::bootstrap::Bootstrap, u32)> {
     let bootstrap =
         select_registered_generation(mapping, main_path, main_identity, sidecar, cancellation)?;
     mapping.remap(bootstrap.committed_bytes)?;
+    if random_access {
+        mapping.advise_random();
+    }
     let slot = bootstrap.selected_meta_page;
     let header = mapping.page(u32::from(slot), 2)?;
     if crate::close_proof::marked(header) && !sidecar.confirmed(main_identity, header)? {

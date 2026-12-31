@@ -37,6 +37,7 @@ const (
 
 // DraftStore is the mutable page provider of one draft.
 type DraftStore struct {
+	trimmingLimit      uint64
 	mapping            *mapping.Mapping
 	committedPageCount uint64
 	budget             PageBudget
@@ -172,12 +173,12 @@ func (s *DraftStore) Allocate() (uint32, error) {
 	}
 	root := s.draft.meta.FreeBitmapRoot
 	var retired tree.RetiredPages
-	if root != 0 && s.draft.meta.PageCount != s.committedPageCount {
+	if s.trimmingLimit == 0 && root != 0 && s.draft.meta.PageCount != s.committedPageCount {
 		if err := bitmap.EnsureLevel(s, &root, s.draft.meta.PageCount); err != nil {
 			return 0, err
 		}
 	}
-	limit := s.draft.meta.PageCount
+	limit := s.bitmapLimit()
 	page, ok, err := bitmap.TakeFree(s, &root, limit, &retired, &s.draft.freeCursor)
 	if err != nil {
 		return 0, err
@@ -401,7 +402,7 @@ func (s *DraftStore) sealPrivatePages(checkpoint func() error) error {
 		if hasPageMagic(page) && format.U64(page[format.HeaderBorn:]) != txn {
 			return corrupt("dirty page has the wrong transaction")
 		}
-		dataPage = hasPageMagic(page)
+		dataPage = hasPageMagic(page) && uint64(pageNumber) < s.bitmapLimit()
 		if dataPage {
 			if err := seal(pageNumber); err != nil {
 				return err
@@ -581,6 +582,7 @@ func (s *DraftStore) allocateTail() (uint32, error) {
 		return 0, err
 	}
 	pageNumber := uint32(s.draft.meta.PageCount)
+	s.trimmingLimit = 0
 	s.draft.meta.PageCount++
 	s.draft.growthPages++
 	if err := s.claimNewTail(pageNumber); err != nil {
@@ -665,7 +667,7 @@ func (s *DraftStore) freeOne(pageNumber uint32) error {
 	root := s.draft.meta.FreeBitmapRoot
 	var retired tree.RetiredPages
 	s.draft.freeCursor.ResetSearch()
-	if err := bitmap.SetFree(s, &root, s.draft.meta.PageCount, pageNumber, &retired); err != nil {
+	if err := bitmap.SetFree(s, &root, s.bitmapLimit(), pageNumber, &retired); err != nil {
 		return err
 	}
 	s.draft.meta.FreeBitmapRoot = root

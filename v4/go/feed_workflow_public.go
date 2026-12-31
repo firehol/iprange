@@ -118,7 +118,7 @@ func beginExactFeed(h mutationHost, name FeedName, create bool, cancellation *Ca
 		return nil, publicError(err)
 	}
 	emptyMapCreate := create && h.coreOf().BaseInfo().RangeRecordCount == 0
-	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
+	if err := h.coreOf().BeginMembershipWorkflowChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	h.coreOf().SetReverseCheck(cancellation.check)
@@ -570,7 +570,7 @@ func beginRenameFeed(h mutationHost, old, new FeedName, cancellation *Cancellati
 	if err := cancellation.check(); err != nil {
 		return nil, publicError(err)
 	}
-	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
+	if err := h.coreOf().BeginMembershipWorkflowChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	h.coreOf().SetReverseCheck(cancellation.check)
@@ -621,7 +621,7 @@ func beginDeleteFeed(h mutationHost, name FeedName, cancellation *CancellationTo
 	if err := cancellation.check(); err != nil {
 		return nil, publicError(err)
 	}
-	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
+	if err := h.coreOf().BeginMembershipWorkflowChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	h.coreOf().SetReverseCheck(cancellation.check)

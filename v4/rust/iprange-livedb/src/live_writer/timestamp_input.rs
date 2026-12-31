@@ -24,13 +24,13 @@ pub(super) struct TimestampInput<K> {
     count: usize,
     streaming: bool,
     rows: Vec<AddressRange<K>>,
-    budget: u64,
+    buffer_limit_bytes: u64,
 }
 
 impl<K: IpKey> TimestampInput<K> {
     pub(super) fn new(max_heap: u64) -> Self {
         // A fallback can enable the locator while replay still owns the buffer.
-        let budget = if K::WIDTH == 4 {
+        let buffer_limit_bytes = if K::WIDTH == 4 {
             max_heap.saturating_sub(crate::range_mutation::MAX_LOCATOR_BYTES)
         } else {
             max_heap
@@ -40,9 +40,9 @@ impl<K: IpKey> TimestampInput<K> {
             value: 0,
             sample: [None; SAMPLE],
             count: 0,
-            streaming: budget < (SAMPLE * size_of::<AddressRange<K>>()) as u64,
+            streaming: buffer_limit_bytes < (SAMPLE * size_of::<AddressRange<K>>()) as u64,
             rows: Vec::new(),
-            budget,
+            buffer_limit_bytes,
         }
     }
 
@@ -91,7 +91,7 @@ impl<K: IpKey> TimestampInput<K> {
     }
 
     fn grow(&mut self, cancel: &CancellationToken) -> Result<bool> {
-        let mut heap = Heap::new(self.budget);
+        let mut heap = Heap::new(self.buffer_limit_bytes);
         let old = self.rows.capacity();
         if heap
             .reserve_bytes(old * size_of::<AddressRange<K>>(), "timestamp ranges")
@@ -121,7 +121,8 @@ impl<K: IpKey> TimestampInput<K> {
         let mut emit = |r: AddressRange<K>| {
             edit.add_private_constant_range(r.from, r.to, self.value, &mut self.union)
         };
-        let remaining = self.budget - (rows.capacity() * size_of::<AddressRange<K>>()) as u64;
+        let remaining =
+            self.buffer_limit_bytes - (rows.capacity() * size_of::<AddressRange<K>>()) as u64;
         let heads = sort
             .then(|| {
                 Heap::new(remaining)

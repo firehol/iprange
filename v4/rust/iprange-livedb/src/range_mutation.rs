@@ -12,7 +12,7 @@ mod locator;
 pub(crate) use assign::{
     assign, assign_private, assign_private_input, clear, retire_tree, transform,
 };
-pub(crate) use coverage::{finish_input_untracked, push_private_untracked, UnionInput};
+pub(crate) use coverage::{finish_input_untracked, normalize, push_private_untracked, UnionInput};
 #[cfg(test)]
 use coverage::{finish_private, union_private, UnionState};
 use locator::{insert_private_input_gap, PrivateInputInsert, UnionAssignmentInput};

@@ -104,6 +104,11 @@ committed representation is compressed.
 The writer accepts unordered, duplicate, adjacent, and overlapping ranges and
 normalizes them directly into destination COW pages. Direct assignments apply
 in arrival order: a later range overwrites only the addresses it covers.
+For caller-bounded, value-free input, `normalize_ranges_v4` and
+`normalize_ranges_v6` sort and coalesce inclusive ranges in place.
+They reject reversed ranges before modifying the vector. They do not
+create a database or apply any feed policy.
+
 IPv4 and IPv6 timestamp refreshes can sort unordered, value-free input
 within the writer's heap budget. Ascending streams keep the bulk builder.
 When sorting does not fit, the writer falls back to private tree insertion.
@@ -604,3 +609,12 @@ it. Re-enabling requires explicit conversion. Allow transaction resources
 for a full index rebuild. An aborted rebuild preserves the prior version.
 Upgrade readers, validation workers and writers together before conversion.
 See binary-format-v4 §9.2.
+
+### Sparse live updates
+
+Call `LiveReader::open_random_access` and
+`LiveWriter::open_random_access` when opening handles for sparse
+lookups and edits. The Linux hint applies to the main database mapping
+for that handle, including subsequent writer remaps. It is best effort
+and has no effect on other platforms. Ordinary opens retain OS defaults.
+Leave read-ahead enabled for scans and large updates.

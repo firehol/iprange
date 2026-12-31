@@ -151,7 +151,7 @@ func projectHistory(h mutationHost, source HistoryProjectionSource, windows []Hi
 	if err := cancellation.check(); err != nil {
 		return nil, publicError(err)
 	}
-	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
+	if err := h.coreOf().BeginMembershipWorkflowChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	h.coreOf().SetReverseCheck(cancellation.check)

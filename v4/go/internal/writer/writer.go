@@ -48,6 +48,7 @@ type WriterInfo struct {
 // of the committed generation plus the declared page budget (Rust
 // WriterCore). At most one unpublished COW draft exists in later chunks.
 type Core struct {
+	recycleDraft     func(func() error) error
 	releaseTimestamp func()
 	m                *mapping.Mapping
 	base             bootstrap.Result

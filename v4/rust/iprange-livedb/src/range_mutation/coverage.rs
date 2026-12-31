@@ -433,6 +433,21 @@ fn touches<K: IpKey>(left_to: K, right_from: K) -> bool {
     left_to >= right_from || left_to.checked_next() == Some(right_from)
 }
 
+pub(crate) fn normalize<K: IpKey>(ranges: &mut Vec<crate::AddressRange<K>>) -> Result<()> {
+    if ranges.iter().any(|r| r.from > r.to) {
+        return Err(Error::InvalidArgument("range start is after its end"));
+    }
+    ranges.sort_unstable_by_key(|r| r.from);
+    ranges.dedup_by(|next, prior| {
+        if !touches(prior.to, next.from) {
+            return false;
+        }
+        prior.to = prior.to.max(next.to);
+        true
+    });
+    Ok(())
+}
+
 fn union_run<K: IpKey, S: RangeStore>(
     store: &mut S,
     root: &mut u32,

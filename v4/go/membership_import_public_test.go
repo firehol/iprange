@@ -829,11 +829,12 @@ func TestImportPreconditionsCancellationSourceFailureAndBudgetFailureAreAtomic(t
 		t.Fatal(err)
 	}
 	tinyImport, err := tinyWriter.BeginMembershipImport(MembershipImportSourceLive(source), NewCancellationToken())
-	if err != nil {
-		t.Fatal(err)
+	// Safe page reuse may require the first private page at draft start.
+	if err == nil {
+		_, err = tinyImport.FinishInput()
 	}
-	if _, err := tinyImport.FinishInput(); abortCauseCode(err) != ErrorInsufficientResourceBudget {
-		t.Fatalf("tiny-budget finish = %v, want transaction aborted wrapping insufficient budget", err)
+	if abortCauseCode(err) != ErrorInsufficientResourceBudget {
+		t.Fatalf("tiny-budget import = %v, want transaction aborted wrapping insufficient budget", err)
 	}
 	// The aborted import released the tiny-budget transaction; the
 	// writer is closed explicitly like every other arm of this test

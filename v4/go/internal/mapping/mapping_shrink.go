@@ -3,6 +3,8 @@ package mapping
 import (
 	"os"
 
+	"github.com/firehol/iprange/v4/go/internal/fault"
+
 	"github.com/firehol/iprange/v4/go/internal/format"
 	"github.com/firehol/iprange/v4/go/internal/work"
 )
@@ -68,7 +70,11 @@ func (m *Mapping) Shrink(newSize uint64) error {
 	// so the remap attempt is safe (Rust replaces the map regardless and
 	// combines the failure). On remap failure the Mapping is fail-closed:
 	// every later access reports WrongState.
-	data, err := remapPages(m.file, nil, m.size, newSize, m.prot)
+	var data []byte
+	err = fault.Fail("commit.tail_remap")
+	if err == nil {
+		data, err = remapPages(m.file, nil, m.size, newSize, m.prot)
+	}
 	if err != nil {
 		if data != nil {
 			munmapShared(data)
@@ -130,4 +136,31 @@ func ShrinkFileOrRetain(f *os.File, length uint64) (uint64, error) {
 		return 0, err
 	}
 	return length, nil
+}
+
+// RestoreForClose recovers a lost view using only the still locked descriptor.
+func (m *Mapping) RestoreForClose() error {
+	const length = 2 * format.PageSize
+	if m.size != 0 || m.file == nil || m.prot&protWrite == 0 {
+		return &format.Error{Code: format.CodeWrongState, Detail: "cannot restore writer view"}
+	}
+	if m.data != nil {
+		if err := m.Unmap(); err != nil {
+			return err
+		}
+	}
+	physical, err := m.FileSize()
+	if err != nil {
+		return err
+	}
+	if length > physical {
+		return &format.Error{Code: format.CodeFormatInvalid, Detail: "short committed extent"}
+	}
+	data, err := remapPages(m.file, nil, 0, length, m.prot)
+	if err != nil {
+		return err
+	}
+	m.data, m.size, m.physical = data, length, physical
+	work.MappingRemap(1)
+	return nil
 }

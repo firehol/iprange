@@ -293,9 +293,9 @@ func FixedCellSize[T any](codec Codec[T], level uint16) (int, bool) {
 }
 
 // RetiredPages is the bounded COW retirement list (Rust RetiredPages):
-// one retired page per tree level plus the leaf.
+// the edited path and a possible singleton chain in the surviving subtree.
 type RetiredPages struct {
-	pages [maxPath + 1]uint32
+	pages [2*maxPath + 1]uint32
 	len   int
 }
 

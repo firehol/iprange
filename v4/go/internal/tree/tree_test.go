@@ -547,6 +547,15 @@ func TestBranchSplitsCreateAndSearchThreeLevelTree(t *testing.T) {
 	if !found || pred.key != 4999 {
 		t.Fatalf("predecessor(4999) = %#v", pred)
 	}
+	for key := uint32(1); key < 5000; key++ {
+		if _, err := DeleteExisting(wideCodec{}, m, &root, wideKey(key), RetiredPages{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	header, err = parse(wideCodec{}, m.pages[root][:], m.TargetTxn(), 0, false)
+	if err != nil || header.Level != 0 || header.ItemCount != 1 {
+		t.Fatalf("remaining root = %+v, %v", header, err)
+	}
 }
 
 // TestRemoveLeafRunMidRunRejection removes only the accepted prefix when

@@ -52,7 +52,17 @@ impl LiveReader {
     /// Open and register a live reader without validating either page graph.
     pub fn open(path: impl AsRef<Path>, cancellation: &CancellationToken) -> Result<Self> {
         Ok(Self {
-            core: LiveReaderCore::open(path.as_ref(), cancellation)?,
+            core: LiveReaderCore::open(path.as_ref(), cancellation, false)?,
+        })
+    }
+
+    /// Like `open`, with best-effort Linux random-access advice before registration.
+    pub fn open_random_access(
+        path: impl AsRef<Path>,
+        cancellation: &CancellationToken,
+    ) -> Result<Self> {
+        Ok(Self {
+            core: LiveReaderCore::open(path.as_ref(), cancellation, true)?,
         })
     }
 

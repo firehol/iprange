@@ -99,7 +99,7 @@ func (w *LiveWriter) BeginMembershipImport(source MembershipImportSource, cancel
 	if err := cancellation.check(); err != nil {
 		return nil, publicError(err)
 	}
-	if err := w.coreOf().BeginMembershipWorkflow(); err != nil {
+	if err := w.coreOf().BeginMembershipWorkflowChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	w.coreOf().SetReverseCheck(cancellation.check)

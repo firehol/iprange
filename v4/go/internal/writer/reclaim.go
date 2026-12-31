@@ -73,3 +73,21 @@ func (c *Core) PrepareReclamation(oldestReader *uint64, maxTransactions, maxPage
 func randomNonce() ([16]byte, error) {
 	return random.Nonzero128()
 }
+
+// SetDraftRecycler binds ordinary drafts to the owning live writer's reader gate.
+func (c *Core) SetDraftRecycler(recycle func(func() error) error) { c.recycleDraft = recycle }
+
+// Recycle transfers only committed groups safe for every pinned reader.
+func (c *Core) Recycle(bound uint64, check func() error) error {
+	store := NewDraftStore(c.m, c.base.Meta.PageCount, c.budget, c.draft)
+	selection, err := store.SelectReclamation(&bound, ^uint64(0), ^uint64(0), check)
+	if err != nil || selection == nil {
+		return err
+	}
+	if err = store.ApplyReclamation(selection, check); err != nil {
+		return err
+	}
+	// Maintenance must not turn a no-op into a publication.
+	c.draft.changed = false
+	return nil
+}

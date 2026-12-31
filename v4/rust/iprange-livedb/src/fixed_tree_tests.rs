@@ -811,6 +811,18 @@ fn branch_splits_create_and_search_a_three_level_tree() {
             .as_slice(),
         wide_record(4_999)
     );
+    for key in 1..5_000 {
+        delete_existing::<WideCodec, _>(
+            &mut store,
+            &mut root,
+            wide_key(key),
+            &mut RetiredPages::new(),
+        )
+        .unwrap();
+    }
+    store.read(root, &mut page).unwrap();
+    let remaining = page::parse::<WideCodec, _>(&page, store.target_txn, None).unwrap();
+    assert_eq!((remaining.level, remaining.item_count), (0, 1));
 }
 
 #[test]

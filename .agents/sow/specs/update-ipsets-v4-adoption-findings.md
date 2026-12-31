@@ -246,3 +246,11 @@ SOW-0017 after this sequence proves the SDK reliable and measures its behavior.
 
 Old artifacts and paths should be removed only after side-by-side semantic,
 durability, recovery, and performance evidence is clean.
+
+### Bounded source normalization
+
+185A uses the Rust SDK in-place IPv4 union for at most 262144 parsed
+source ranges without DNS. Apply filtering after normalization. The SDK
+also exposes the equivalent IPv6 helper. The ingester preserves staged
+immutable input for overflow and nondeterministic sources. No database
+format changes. Rebuild the matching worker when SDK sources change.

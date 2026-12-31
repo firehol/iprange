@@ -116,6 +116,10 @@ impl WriterCore {
         self.mapping.file()
     }
 
+    pub(crate) fn advise_random(&mut self) {
+        self.mapping.retain_random_advice();
+    }
+
     pub(crate) fn unmap(&mut self) {
         self.mapping.unmap();
     }

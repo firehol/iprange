@@ -43,7 +43,8 @@ type PublishResult struct {
 // crash-recovery operation identity and a constant zero generation is a
 // class Rust's API cannot produce. The public workflows draw the nonce
 // from randomNonce when they arrive.
-func (c *Core) StartDraft(nonce [16]byte) error {
+func (c *Core) StartDraft(nonce [16]byte) error { return c.startDraft(nonce, nil) }
+func (c *Core) startDraft(nonce [16]byte, check func() error) error {
 	if err := c.requireHealthy(); err != nil {
 		return err
 	}
@@ -58,6 +59,9 @@ func (c *Core) StartDraft(nonce [16]byte) error {
 		return err
 	}
 	c.draft = draft
+	if c.recycleDraft != nil && c.base.Meta.RetirementRoot != 0 {
+		return c.recycleDraft(check)
+	}
 	return nil
 }
 
@@ -90,7 +94,8 @@ func (c *Core) BeginDraft() error {
 // (Rust WriterCore::begin_transaction parity: the nonce is the
 // crash-recovery operation identity that transaction references pin, so
 // the advanced transaction surfaces keep it).
-func (c *Core) BeginTransaction() ([16]byte, error) {
+func (c *Core) BeginTransaction() ([16]byte, error) { return c.BeginTransactionChecked(nil) }
+func (c *Core) BeginTransactionChecked(check func() error) ([16]byte, error) {
 	if err := c.requireHealthy(); err != nil {
 		return [16]byte{}, err
 	}
@@ -101,7 +106,7 @@ func (c *Core) BeginTransaction() ([16]byte, error) {
 	if err != nil {
 		return [16]byte{}, err
 	}
-	if err := c.StartDraft(nonce); err != nil {
+	if err := c.startDraft(nonce, check); err != nil {
 		return [16]byte{}, err
 	}
 	return nonce, nil
@@ -186,7 +191,7 @@ func (c *Core) Publish(checkpoint func() error) PublishResult {
 		return PublishResult{Status: PublishBeforePublication, Err: &format.Error{Code: format.CodeNoPendingTransaction, Detail: "no changed transaction is pending"}}
 	}
 	committedBytes := c.draft.meta.PageCount * format.PageSize
-	if err := c.m.Shrink(committedBytes); err != nil {
+	if err := c.m.Shrink(max(committedBytes, c.base.CommittedBytes)); err != nil {
 		return PublishResult{Status: PublishBeforePublication, Err: err}
 	}
 	if runtime.GOOS != "linux" {
@@ -234,6 +239,7 @@ func (c *Core) Publish(checkpoint func() error) PublishResult {
 	// lifetime lock no legitimate actor can change the extent between
 	// the shrink and this final sync, so the tracked value avoids a
 	// redundant stat on every commit.
+	previous := c.base.CommittedBytes
 	physical := c.m.PhysicalSize()
 	c.base = bootstrap.Result{
 		Meta:             meta,
@@ -244,6 +250,17 @@ func (c *Core) Publish(checkpoint func() error) PublishResult {
 	}
 	c.draft = nil
 	c.unprovedTailEnd = nil
+	if committedBytes < previous && committedBytes < physical {
+		fault.Crash("commit.before_tail_trim")
+		if err := fault.Fail("commit.tail_trim"); err != nil {
+			return PublishResult{Status: PublishCommitted, Err: err}
+		}
+		if err := c.m.Shrink(committedBytes); err != nil {
+			return PublishResult{Status: PublishCommitted, Err: err}
+		}
+		c.base.PhysicalBytes = c.m.PhysicalSize()
+		fault.Crash("commit.after_tail_trim")
+	}
 	return PublishResult{Status: PublishCommitted}
 }
 

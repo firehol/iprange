@@ -985,3 +985,93 @@ three-second shutdown assertion. No runtime changes.
 
 176 validation passed twice with the delayed startup overlay. The full
 RPC package passed both natively and under qemu-s390x without the overlay.
+
+179A integration regression. A central update shrinking 65,537 disjoint
+ranges to one failed TreeLevelInvalid. Preserve the existing v4 root rule
+in both deletion implementations by promoting through singleton branches,
+retiring shared pages and discarding only private ones. Test multilevel
+deletion and validate the ingester fixture. No format or public API change.
+
+The 5000-record three-level shrink test failed against both prior engines
+with a level-one root containing one item. Both now finish with one leaf.
+Rust SDK library 469 passed, four ignored. Go tree, writer and validation
+packages passed. Four-target source graph and both mmap checks passed.
+The architecture script reports timestamp_input.rs lines 94 and 124
+on both the preceding revision and the change. The matched field is
+the timestamp input buffer limit. No architecture scanner change.
+
+Release preparation after 180A. The adapter scan flags the private
+TimestampInput.budget field because its name matches the WriterCore
+budget accessor. Rename the local byte cap to buffer_limit_bytes, keeping
+the calculation, full architecture check and storage contract unchanged.
+Validate the SDK and rebuild the worker with matching sources.
+
+Release verification. Unmodified architecture check passed after the
+buffer limit rename. Matching worker rebuilt. All 469 enabled SDK library
+tests passed with four ignored. Private integrity verification completed
+over 302730 pages including the shared central table.
+
+182 native CoW validation requested. Test live edits on persistent private
+data without cloning during updates. Verify old and newly admitted readers,
+metadata, fresh reopen, sync counts, shrink and crash selection. Fix any
+reproduced contract violation. Review publication ordering separately from
+the SDK transaction boundary. No live service changes.
+
+182 correction under existing 62B, 157A and 158A. Go ordinary drafts
+omit safe retirement reuse and suffix removal required by binary-format-v4
+lines 1342–1352. Match Rust at draft start under the reader gate, exclude
+maintenance-only changes, preserve dirty-chain traversal through trimming,
+retain the old extent through sync and report post-commit trim failures.
+Exercise pinned reader, release, shrink, reopen, crash and reuse.
+
+182 Linux validation. Go TestNativeReuseAfterPinnedShrink grew from
+81920 to 339968 bytes before correction. Reuse alone held 81920.
+With trim it settled at 45056 after release. Tracing showed 36 main-file
+fsync calls including creation for 35 updates. Ordinary Go tests passed
+in 25 packages, go vet passed, and v4work live, writer, bitmap and
+native tests passed including injected truncate and remap failure and
+process exit on either side of truncation. TestShrinkAcrossLeafBoundary
+checks that the earlier bitmap root remains usable.
+
+Rust private IPv4 trial used one live copy and 64 alternating single-key
+membership edits with revision metadata. A reader remained pinned for 16
+edits and another opened during each draft. Old and new lookups matched,
+all 2679133 final ranges matched, and strace counted 64 main-file fsyncs.
+Committed pages went from 9272 to 9352 while pinned and settled at 9283
+after release. The first 16 file extensions temporarily requested the
+growth budget as sparse length. This is separate from allocated space.
+38 integration tests and 10 crash tests passed. The subprocess helper
+was excluded from direct invocation. No evidence of a Rust correctness
+failure in these cases. No power-loss simulation or non-Linux runtime test.
+
+182A integration uses live membership and separate first-seen databases.
+Updated the integration spec to identify the original immutable workflow
+as historical. No engine format change. Targeted Go race tests for pinned
+shrink and bitmap height reduction passed.
+
+185A approved integration. Add caller-owned in-place IPv4 and IPv6 range
+normalization to the Rust SDK using shared inclusive adjacency handling.
+No file format, worker protocol or persistent operation changes.
+
+185A validation. IPv4 disk cursor parity covers disjoint and overlapping
+input, standalone tests cover empty, reversed, containment, adjacency,
+IPv6 carry and maximum endpoints. Unit test and ten immutable feed tests
+passed. SDK Clippy completed with baseline warnings. Treating every
+warning as an error stops on the existing build.rs separator comparison.
+Rebuilt debug and release workers and reran the ingester suite successfully.
+
+187A approved. Add opt-in best-effort random access advice on Rust live
+reader and writer mappings, retained across writer remaps. Linux only,
+no protocol, format, sync or default behavior changes. Central publication
+uses both hints when total added plus removed addresses across the batch
+is at most 1024. Overflow or unknown sizes retain normal access. Test
+boundary, remap, recovery, release I/O and local test deployment.
+187A timing correction. Post-open hints reached both mappings but a cold one-address replay still read 118 MiB. Use opt-in open_random_access to advise the full mapping before reader proof verification and writer open_locked. Keep the two-page bootstrap unchanged.
+
+187A completed. Native LiveReader and LiveWriter open_random_access
+applies Linux advice to the full database mapping before proof checks.
+Ordinary open remains unchanged. Ten mapping tests, twelve live roundtrip
+tests, formatting and all-target checks passed. SDK Clippy completed with
+existing warnings. Consumer release traces saw both expected MADV_RANDOM
+calls through 1024 addresses and neither above. Paired replay outputs
+matched and the private 866-file integrity report agreed with baseline.

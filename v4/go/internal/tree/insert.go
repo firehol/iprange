@@ -759,7 +759,7 @@ func MutateLeafU64[T any](codec Codec[T], store Store, root *uint32, key Key, fi
 		}
 		return retired, found.value, nil
 	}
-	if err := DeleteTarget(codec, store, root, &Target{
+	if err := DeleteTarget(codec, store, root, &retired, &Target{
 		Path:       leaf.Path,
 		PageNumber: leaf.PageNumber,
 		Header:     leaf.Header,

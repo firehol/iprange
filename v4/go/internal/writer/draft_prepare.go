@@ -89,7 +89,11 @@ func (s *DraftStore) PrepareWithCheckpoint(checkpoint func() error) error {
 			return err
 		}
 	}
-	return s.sealPrivatePages(checkpoint)
+	if err := s.sealPrivatePages(checkpoint); err != nil {
+		return err
+	}
+	s.draft.meta.PageCount = s.bitmapLimit()
+	return nil
 }
 
 // releasePrivatePages returns every private page to the allocator
@@ -159,6 +163,18 @@ func (s *DraftStore) replenishReserve() error {
 
 // Empty slots are legal. Never extend the file just to fill them.
 func (s *DraftStore) finishBitmapShape(checkpoint func() error) error {
+	if checkpoint == nil {
+		checkpoint = noopCheck
+	}
+	if err := s.ensureBitmapShape(checkpoint); err != nil {
+		return err
+	}
+	if err := s.trimFreeTail(checkpoint); err != nil {
+		return err
+	}
+	return s.reserveHoles()
+}
+func (s *DraftStore) ensureBitmapShape(checkpoint func() error) error {
 	if checkpoint != nil {
 		if err := checkpoint(); err != nil {
 			return err
@@ -170,14 +186,14 @@ func (s *DraftStore) finishBitmapShape(checkpoint func() error) error {
 		return err
 	}
 	meta.FreeBitmapRoot = root
-	return s.reserveHoles()
+	return nil
 }
 
 func (s *DraftStore) reserveHoles() error {
 	meta := &s.draft.meta
 	root := meta.FreeBitmapRoot
 	next := s.draft.freeCursor.Next
-	if meta.PageCount != s.committedPageCount {
+	if s.trimmingLimit == 0 && meta.PageCount != s.committedPageCount {
 		if err := bitmap.EnsureLevel(s, &root, meta.PageCount); err != nil {
 			return err
 		}
@@ -187,7 +203,7 @@ func (s *DraftStore) reserveHoles() error {
 		if slot != 0 {
 			continue
 		}
-		page, ok, err := bitmap.TakeReserve(s, root, meta.PageCount, next)
+		page, ok, err := bitmap.TakeReserve(s, root, s.bitmapLimit(), next)
 		if err != nil {
 			return err
 		}

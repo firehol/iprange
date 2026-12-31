@@ -223,14 +223,15 @@ pub(crate) fn private_leaf_first<C: Codec, S: Store>(
 
 #[derive(Debug)]
 pub(crate) struct RetiredPages {
-    pages: [u32; MAX_PATH + 1],
+    // Deletion can also retire a singleton chain in the surviving subtree.
+    pages: [u32; 2 * MAX_PATH + 1],
     len: usize,
 }
 
 impl RetiredPages {
     pub(crate) const fn new() -> Self {
         Self {
-            pages: [0; MAX_PATH + 1],
+            pages: [0; 2 * MAX_PATH + 1],
             len: 0,
         }
     }
@@ -511,6 +512,7 @@ where
         LeafU64Mutation::Delete => delete::delete_target::<C, S>(
             store,
             root,
+            retired,
             delete::Target {
                 path: leaf.path,
                 page_number: leaf.page_number,

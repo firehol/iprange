@@ -265,7 +265,7 @@ func (w *LiveWriter) BeginDirect(cancellation *CancellationToken) (*LiveDirectTr
 	if w.lw == nil {
 		return nil, &Error{Code: format.CodeWrongState, Detail: "writer is closed"}
 	}
-	if err := w.lw.BeginDirect(); err != nil {
+	if err := w.lw.BeginDirectChecked(cancellation.check); err != nil {
 		return nil, publicError(err)
 	}
 	return &LiveDirectTransaction{w: w, active: true, cancellation: cancellation}, nil

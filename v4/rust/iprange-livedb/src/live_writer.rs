@@ -121,10 +121,28 @@ impl LiveWriter {
         budget: TransactionBudget,
         cancellation: &CancellationToken,
     ) -> Result<Self> {
+        Self::open_inner(path.as_ref(), budget, cancellation, false)
+    }
+
+    /// Like `open`, with best-effort Linux random-access advice retained across remaps.
+    pub fn open_random_access(
+        path: impl AsRef<Path>,
+        budget: TransactionBudget,
+        cancellation: &CancellationToken,
+    ) -> Result<Self> {
+        Self::open_inner(path.as_ref(), budget, cancellation, true)
+    }
+
+    fn open_inner(
+        path: &Path,
+        budget: TransactionBudget,
+        cancellation: &CancellationToken,
+        random_access: bool,
+    ) -> Result<Self> {
         live_lock::require_live_supported()?;
         cancellation.check()?;
         let budget = budget.validate()?;
-        let main = open_main(path.as_ref(), cancellation)?;
+        let main = open_main(path, cancellation)?;
         let sidecar = Sidecar::open(&main.path, main.database_id)?;
         if sidecar.requires_creator_only() {
             crate::live_namespace::require_creator_only(&main.path)?;
@@ -136,6 +154,9 @@ impl LiveWriter {
             budget.max_private_pages,
             budget.max_file_growth_pages,
         )?;
+        if random_access {
+            core.advise_random();
+        }
         let opened = open_locked(&mut core, &main.path, main.identity, &sidecar, cancellation);
         finish_with_cleanup(opened, sidecar.unlock_gate())?;
 
