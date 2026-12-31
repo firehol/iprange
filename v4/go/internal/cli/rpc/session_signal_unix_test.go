@@ -219,7 +219,7 @@ func (w blockingWriter) Write([]byte) (int, error) {
 	switch w.mode {
 	case "drain-wedge":
 		<-w.session.shutdownDone
-	case "wedged", "partial-wedge":
+	case "wedged", "partial-wedge", "full-stderr-wedged":
 		// One slot may have drained while the busy response waits for stdout.
 		for len(w.session.workTx) < QueuedLimit-1 {
 			time.Sleep(time.Millisecond)
@@ -252,39 +252,46 @@ func runSignalTrials(t *testing.T, mode string, sig syscall.Signal, wantExit int
 		if err := cmd.Start(); err != nil {
 			t.Fatalf("start helper: %v", err)
 		}
-		// Under emulation a fixed delay can expire before signal.Notify.
-		ready := make(chan error, 1)
-		go func() {
-			_, err := bufio.NewReader(stdout).ReadString('\n')
-			ready <- err
-		}()
-		select {
-		case err = <-ready:
-		case <-time.After(5 * time.Second):
-			err = fmt.Errorf("readiness timeout")
+		signalReadyHelper(t, cmd, stdout, mode, sig, wantExit)
+	}
+}
+
+func signalReadyHelper(t *testing.T, cmd *exec.Cmd, stdout io.Reader, mode string, sig syscall.Signal, wantExit int) {
+	t.Helper()
+	// Under emulation a fixed delay can expire before signal.Notify.
+	var err error
+	ready := make(chan error, 1)
+	go func() {
+		_, err := bufio.NewReader(stdout).ReadString('\n')
+		ready <- err
+	}()
+	select {
+	case err = <-ready:
+	case <-time.After(5 * time.Second):
+		err = fmt.Errorf("readiness timeout")
+	}
+	if err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		t.Fatalf("%s helper readiness: %v", mode, err)
+	}
+	if err := cmd.Process.Signal(sig); err != nil {
+		cmd.Process.Kill()
+		cmd.Wait()
+		t.Fatalf("signal %v: %v", sig, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != wantExit {
+			t.Fatalf("%s %v: exit = %v, want %d", mode, sig, err, wantExit)
 		}
-		if err != nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-			t.Fatalf("%s helper readiness: %v", mode, err)
-		}
-		if err := cmd.Process.Signal(sig); err != nil {
-			cmd.Process.Kill()
-			t.Fatalf("signal %v: %v", sig, err)
-		}
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		select {
-		case err := <-done:
-			exit, ok := err.(*exec.ExitError)
-			if !ok || exit.ExitCode() != wantExit {
-				t.Fatalf("%s %v: exit = %v, want %d", mode, sig, err, wantExit)
-			}
-		case <-time.After(3 * time.Second):
-			cmd.Process.Kill()
-			cmd.Wait()
-			t.Fatalf("%s %v: helper did not terminate within 3s", mode, sig)
-		}
+	case <-time.After(3 * time.Second):
+		cmd.Process.Kill()
+		<-done
+		t.Fatalf("%s %v: helper did not terminate within 3s", mode, sig)
 	}
 }
 
@@ -1131,12 +1138,16 @@ func TestTerminationSignalFullStderrForcedExit(t *testing.T) {
 	// the bounded watchdog window.
 	sig := syscall.SIGTERM
 	for iteration := 0; iteration < 2; iteration++ {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestTerminationSignalHelperProcess$")
+		const mode = "full-stderr-wedged"
+		cmd := startSignalHelper(t, mode)
 		// The wedged mode keeps the worker blocked on the stalled
 		// writer so the signal is served by the watchdog path, with
 		// the same full, undrained stderr pipe (external review
 		// finding).
-		cmd.Env = append(os.Environ(), signalTestHelperEnv+"=full-stderr-wedged")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
 		// The diagnostic pipe is built from raw syscalls: an os.Pipe
 		// fd is registered with the runtime poller, and os.File
 		// writes on the non-blocking fd would wait for writability
@@ -1162,9 +1173,9 @@ func TestTerminationSignalFullStderrForcedExit(t *testing.T) {
 		}
 		stderrFile := os.NewFile(uintptr(fds[1]), "stderr-full-pipe")
 		cmd.Stderr = stderrFile
+		t.Cleanup(func() { syscall.Close(fds[0]) })
 		if err := cmd.Start(); err != nil {
 			stderrFile.Close()
-			syscall.Close(fds[0])
 			t.Fatalf("start helper: %v", err)
 		}
 		// Close the parent's copy of the stderr write end through
@@ -1173,29 +1184,7 @@ func TestTerminationSignalFullStderrForcedExit(t *testing.T) {
 		// close a later-reused fd number (pre-existing flaky EBADF
 		// across this suite under load).
 		stderrFile.Close()
-		// Let the session install its signal watcher.
-		time.Sleep(300 * time.Millisecond)
-		if err := cmd.Process.Signal(sig); err != nil {
-			cmd.Process.Kill()
-			syscall.Close(fds[0])
-			t.Fatalf("signal %v: %v", sig, err)
-		}
-		done := make(chan error, 1)
-		go func() { done <- cmd.Wait() }()
-		select {
-		case err := <-done:
-			exit, ok := err.(*exec.ExitError)
-			if !ok || exit.ExitCode() != 1 {
-				syscall.Close(fds[0])
-				t.Fatalf("full-stderr %v: exit = %v, want 1", sig, err)
-			}
-		case <-time.After(3 * time.Second):
-			cmd.Process.Kill()
-			cmd.Wait()
-			syscall.Close(fds[0])
-			t.Fatalf("full-stderr %v: helper did not terminate within 3s", sig)
-		}
-		syscall.Close(fds[0])
+		signalReadyHelper(t, cmd, stdout, mode, sig, 1)
 	}
 }
 

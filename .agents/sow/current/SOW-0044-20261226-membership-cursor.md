@@ -977,3 +977,11 @@ Keep direct replacement, feed semantics, on-disk format and CI unchanged.
   50,268 KiB. The logical file lengths matched the Rust runs. No service
   changes. These are SDK cases, not end-to-end ingester measurements.
 - Repeat matrix passed 25/26. Refresh 274 ms and feed insertion 130 ms passed. Direct replacement 663 ms exceeded 624 ms. Limits unchanged.
+
+176 approved CI follow-up. The full-stderr test used a fixed 300 ms
+delay. A private overlay delaying child startup by 500 ms reproduced the
+s390x failure. Reuse the blocked writer readiness handshake and retain the
+three-second shutdown assertion. No runtime changes.
+
+176 validation passed twice with the delayed startup overlay. The full
+RPC package passed both natively and under qemu-s390x without the overlay.
