@@ -107,6 +107,14 @@ impl LiveWriter {
                 Err(error) => Some(combine_errors(error, close.cause.map_or(Ok(()), Err))),
             };
             result.coordination_cleanup = close.coordination_cleanup;
+            if result.cause.is_none() && self.core.ram_membership() {
+                let info = self.core.base_info();
+                if let Some(cache) = self.core.cache.as_mut() {
+                    cache.stamp(self.main_identity, info)
+                }
+            } else {
+                self.core.cache = None;
+            }
         } else if let Err(cause) = self.sidecar.unlock_gate() {
             self.state = State::Unusable;
             result.cause = Some(match result.cause.take() {

@@ -52,6 +52,8 @@ pub(crate) use timestamp_refresh::TimestampMerge;
 
 #[derive(Debug)]
 pub(crate) struct Draft {
+    pub(crate) cache: Option<crate::MembershipCache>,
+    pub(crate) cache_cancel: Option<crate::CancellationToken>,
     base: MetaV4,
     pub(crate) meta: MetaV4,
     private_head: u32,
@@ -104,6 +106,8 @@ impl Draft {
             allocator_retired: RetiredPages::new(),
             private_pages: 0,
             growth_pages: 0,
+            cache: None,
+            cache_cancel: None,
             changed: false,
             metadata_staged: false,
             range_tree_private: base.range_root == 0,

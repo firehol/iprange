@@ -328,6 +328,10 @@ impl MetaV4 {
             && self.database_id == other.database_id
     }
 
+    pub(crate) const fn ram_membership(&self) -> bool {
+        matches!(self.value_kind, ValueKind::Membership) && self.membership_hash_root == 1
+    }
+
     pub(crate) const fn roots(&self) -> [u32; 13] {
         [
             self.range_root,
@@ -335,7 +339,11 @@ impl MetaV4 {
             self.catalog_index_root,
             self.feed_used_root,
             self.membership_id_root,
-            self.membership_hash_root,
+            if self.ram_membership() {
+                0
+            } else {
+                self.membership_hash_root
+            },
             self.membership_used_root,
             self.metadata_root,
             self.free_bitmap_root,
@@ -369,7 +377,8 @@ pub(crate) fn meta_fixed_values_valid<S: ByteSource>(page: S) -> bool {
 }
 
 pub(crate) fn meta_reserved_zero<S: ByteSource>(page: S) -> bool {
-    page.all_zero(RESERVED_HEADER_OFFSET, RESERVED_HEADER_LEN)
+    (u32_source(page, MEMBERSHIP_HASH_ROOT_OFFSET) != Some(1) || crate::close_proof::marked(page))
+        && page.all_zero(RESERVED_HEADER_OFFSET, RESERVED_HEADER_LEN)
         && page.all_zero(RESERVED_BODY_OFFSET, META_CRC_OFFSET - RESERVED_BODY_OFFSET)
         && if crate::close_proof::marked(page) {
             crate::owner_counts::valid(page)

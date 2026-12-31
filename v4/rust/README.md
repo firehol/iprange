@@ -581,3 +581,24 @@ First-seen refresh sinks may implement `FirstSeenRemovalSink::addition`
 to observe inclusive newly covered ranges in address order for either
 family. Observations are provisional until commit. Discard them on failure
 or abort. Removal-only closures keep their previous behavior.
+
+### Optional membership reverse lookup
+
+Live membership writers can attach `MembershipCache::default()` before
+a transaction. It sizes the table on demand at approximately 12 bytes
+per dictionary ID, with a minimum allocation of eight 8-byte slots.
+It grows before exceeding 80% occupancy and shrinks at the end of a
+removal transaction below roughly one-third occupancy. During resize
+both tables coexist. Failed shrink keeps the old table. Callers with
+a strict ceiling can use `MembershipCache::new(bytes)` instead.
+Opt in once on a verified private copy with
+`enable_membership_cache` before editing. Check `uses_membership_cache`
+on open and move the table back out with `take_membership_cache` after
+successful publication. A cold table scans the dictionary once on demand.
+The file identity, database ID, transaction ID and nonce must all match
+for reuse. Readers do not need a table. Missing or insufficient storage
+restores the persistent index in the same update. Go writes also restore
+it. Re-enabling requires explicit conversion. Allow transaction resources
+for a full index rebuild. An aborted rebuild preserves the prior version.
+Upgrade readers, validation workers and writers together before conversion.
+See binary-format-v4 §9.2.

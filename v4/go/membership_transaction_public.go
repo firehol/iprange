@@ -113,6 +113,7 @@ func (w *LiveWriter) BeginMembershipTransaction(cancellation *CancellationToken)
 	if err != nil {
 		return nil, publicError(err)
 	}
+	w.coreOf().SetReverseCheck(cancellation.check)
 	edit, err := w.coreOf().BindEdit()
 	if err != nil {
 		// The draft was just installed; a bind failure here is a

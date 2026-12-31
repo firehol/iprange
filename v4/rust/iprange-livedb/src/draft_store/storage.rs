@@ -364,6 +364,28 @@ impl BitmapStore for DraftStore<'_> {
 }
 
 impl RetiringStore for DraftStore<'_> {
+    fn reverse_cache(&self) -> Option<&crate::MembershipCache> {
+        self.draft.cache.as_ref()
+    }
+    fn reverse_cache_mut(&mut self) -> Option<&mut crate::MembershipCache> {
+        self.draft.cache.as_mut()
+    }
+    fn reserve_reverse(&mut self, n: u64) -> Result<bool> {
+        let Some(cache) = self.draft.cache.as_mut() else {
+            return Ok(false);
+        };
+        let cancel = self.draft.cache_cancel.as_ref();
+        cache.reserve(n, || cancel.map_or(Ok(()), |c| c.check()))
+    }
+    fn release_scan(&self) {
+        self.mapping.release_range(0, self.mapping.len())
+    }
+    fn check_scan(&self) -> Result<()> {
+        self.draft
+            .cache_cancel
+            .as_ref()
+            .map_or(Ok(()), |c| c.check())
+    }
     fn retire_pages(&mut self, pages: &[u32]) -> Result<()> {
         for &page in pages {
             self.retire_one(page)?;

@@ -83,6 +83,13 @@ func (c *Core) BeginMembershipWorkflow() error {
 	return nil
 }
 
+// SetReverseCheck binds cancellation to a new membership draft.
+func (c *Core) SetReverseCheck(check func() error) {
+	if c.draft != nil && c.draft.meta.MembershipHashRoot == 1 {
+		c.draft.reverseCheck = check
+	}
+}
+
 // Mutate runs one operation over a fresh WriterEdit binding, starting a
 // plain transaction when none is open (Rust WriterCore::edit). The store
 // is a stateless view over (mapping, committed page count, budget,

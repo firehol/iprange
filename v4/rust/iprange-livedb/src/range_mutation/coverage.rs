@@ -66,6 +66,21 @@ impl<S: RetiringStore> Store for Untracked<'_, S> {
 }
 
 impl<S: RetiringStore> RetiringStore for Untracked<'_, S> {
+    fn reverse_cache(&self) -> Option<&crate::MembershipCache> {
+        self.0.reverse_cache()
+    }
+    fn reverse_cache_mut(&mut self) -> Option<&mut crate::MembershipCache> {
+        self.0.reverse_cache_mut()
+    }
+    fn reserve_reverse(&mut self, n: u64) -> Result<bool> {
+        self.0.reserve_reverse(n)
+    }
+    fn release_scan(&self) {
+        self.0.release_scan()
+    }
+    fn check_scan(&self) -> Result<()> {
+        self.0.check_scan()
+    }
     fn retire_pages(&mut self, pages: &[u32]) -> Result<()> {
         self.0.retire_pages(pages)
     }

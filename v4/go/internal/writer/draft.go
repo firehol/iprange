@@ -40,7 +40,8 @@ type Draft struct {
 	growthPages uint64
 	// changed reports whether the draft mutated persistent content
 	// (Rust Draft::changed; set by the edit workflows and prepare).
-	changed bool
+	changed      bool
+	reverseCheck func() error
 	// metadataStaged reports one metadata stage was already applied to
 	// this draft (Rust Draft::metadata_staged; set by the metadata edit
 	// core and enforced by requireMetadataAvailable).

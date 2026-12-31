@@ -109,6 +109,9 @@ func ParseIdentity(page []byte) (Meta, bool) {
 		return m, false
 	}
 	fillMetaScalars(&m, page)
+	if m.MembershipHashRoot == 1 && !HasProof(page) {
+		return m, false
+	}
 	return m, true
 }
 
@@ -170,12 +173,7 @@ func (m *Meta) ValidateKindInvariants() error {
 	if m.PageCount < 2 || m.PageCount > MaxPageCount {
 		return &errMeta{reason: "page count out of range", code: ErrFormat}
 	}
-	roots := []uint32{
-		m.RangeRoot, m.CatalogNameRoot, m.CatalogIndexRoot, m.FeedUsedRoot,
-		m.MembershipIDRoot, m.MembershipHashRoot, m.MembershipUsedRoot,
-		m.MetadataRoot, m.FreeBitmapRoot, m.RetirementRoot,
-		m.StructureIDRoot, m.StructureHashRoot, m.StructureUsedRoot,
-	}
+	roots := m.Roots()
 	for _, r := range roots {
 		if r != 0 && (uint64(r) < 2 || uint64(r) >= m.PageCount) {
 			return &errMeta{reason: "root page out of range", code: ErrFormat}
@@ -399,7 +397,7 @@ func zeroRelations(m *Meta, checkMembership, checkCatalog bool) error {
 	}
 	if checkMembership {
 		if m.MembershipEntryCount == 0 {
-			if err := requireAllZero(m.MembershipIDRoot, m.MembershipHashRoot, m.MembershipUsedRoot); err != nil {
+			if err := requireAllZero(m.MembershipIDRoot, m.Roots()[5], m.MembershipUsedRoot); err != nil {
 				return err
 			}
 			if m.MembershipIDLimit != 1 {
@@ -425,13 +423,17 @@ func zeroRelations(m *Meta, checkMembership, checkCatalog bool) error {
 // canonical order (Rust contract.rs MetaV4::roots). The free bitmap uses
 // this set to refuse allocations that would alias a live root.
 func (m *Meta) Roots() [13]uint32 {
+	reverse := m.MembershipHashRoot
+	if m.RAMMembership() {
+		reverse = 0
+	}
 	return [13]uint32{
 		m.RangeRoot,
 		m.CatalogNameRoot,
 		m.CatalogIndexRoot,
 		m.FeedUsedRoot,
 		m.MembershipIDRoot,
-		m.MembershipHashRoot,
+		reverse,
 		m.MembershipUsedRoot,
 		m.MetadataRoot,
 		m.FreeBitmapRoot,
@@ -440,4 +442,9 @@ func (m *Meta) Roots() [13]uint32 {
 		m.StructureHashRoot,
 		m.StructureUsedRoot,
 	}
+}
+
+// RAMMembership reports the linked membership format without a reverse tree.
+func (m *Meta) RAMMembership() bool {
+	return m.ValueKind == ValueKindMembership && m.MembershipHashRoot == 1
 }

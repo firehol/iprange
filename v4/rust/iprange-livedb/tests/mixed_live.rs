@@ -772,11 +772,20 @@ fn mixed_live_rust_child() {
 
 #[test]
 fn go_updates_rust_owner_counts_and_rust_folds_them() {
+    mixed_counts(false)
+}
+
+#[test]
+fn go_updates_cached_rust_membership() {
+    mixed_counts(true)
+}
+
+fn mixed_counts(cached: bool) {
     if env::var("IPRANGE_V4_MIXED_LIVE").as_deref() != Ok("1") {
         return;
     }
     let binary = go_test_binary().expect("Go child");
-    let main = unique_path("counts");
+    let main = unique_path(if cached { "counts-cache" } else { "counts" });
     let cancel = CancellationToken::new();
     create_live(
         &main,
@@ -804,6 +813,15 @@ fn go_updates_rust_owner_counts_and_rust_folds_them() {
     use iprange_livedb::MembershipOperation::{Difference, Union};
     edit(10, Union);
     edit(20, Union);
+    if cached {
+        let mut w = LiveWriter::open(&main, budget(), &cancel).unwrap();
+        w.attach_membership_cache(iprange_livedb::MembershipCache::default())
+            .unwrap();
+        let mut tx = w.begin_membership_transaction(&cancel).unwrap();
+        tx.enable_membership_cache().unwrap();
+        assert!(tx.commit().unwrap().cause.is_none());
+        w.close().unwrap();
+    }
     let mut child = run_go_child(&binary, &main, "owner-counts");
     finish_go_child(
         &mut child,

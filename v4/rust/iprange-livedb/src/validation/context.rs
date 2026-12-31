@@ -19,7 +19,7 @@ pub(crate) struct Context<'a, S> {
     pub(crate) counts: crate::owner_counts::Counts,
     pub(crate) matched_counts: usize,
     claims: Claims,
-    memberships: Option<Table>,
+    pub(super) memberships: Option<Table>,
     structures: Option<Table>,
     heap_limit: u64,
     heap_used: u64,

@@ -8,8 +8,8 @@ pub(crate) struct Slot {
     pub(crate) id: u32,
     pub(crate) range_count: u64,
     pub(crate) stored_refcount: u64,
-    word_count: u32,
-    digest: [u8; 32],
+    pub(super) word_count: u32,
+    pub(super) digest: [u8; 32],
     pub(crate) defined: bool,
     pub(crate) reverse_seen: bool,
 }
@@ -48,7 +48,7 @@ enum ProbeResult {
 }
 
 pub(crate) struct Table {
-    slots: Vec<Slot>,
+    pub(super) slots: Vec<Slot>,
     mask: usize,
 }
 

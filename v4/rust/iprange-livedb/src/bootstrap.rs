@@ -556,7 +556,7 @@ fn validate_catalog_roots(meta: &MetaV4) -> Result<(), MetaProblem> {
 fn validate_membership_roots(meta: &MetaV4) -> Result<(), MetaProblem> {
     if meta.membership_entry_count == 0 {
         if meta.membership_id_root != 0
-            || meta.membership_hash_root != 0
+            || (meta.membership_hash_root != 0 && !meta.ram_membership())
             || meta.membership_used_root != 0
             || meta.membership_id_limit != 1
         {

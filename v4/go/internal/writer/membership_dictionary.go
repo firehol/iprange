@@ -87,6 +87,7 @@ func (w OutputWords) ReadChunk(start uint32) (words [membershipChunkWords]uint64
 // views over the owner's encode arrays, so writer allocations never
 // scale with records.
 type membershipState struct {
+	check         func() error
 	idRoot        uint32
 	hashRoot      uint32
 	usedRoot      uint32
@@ -121,6 +122,9 @@ func internMembershipInner[W membershipWords](store tree.RetiringStore, state *m
 	}
 	digest, err := digestWords(words)
 	if err != nil {
+		return membershipInterned{}, err
+	}
+	if err := ensurePersistentReverse(store, state); err != nil {
 		return membershipInterned{}, err
 	}
 	if id, found, err := findEqualMembership(store, state, words, digest); err != nil {
@@ -388,6 +392,9 @@ func applyMembershipDelta(store tree.RetiringStore, state *membershipState, id u
 	return applyEffectiveDelta(store, state, id, change, 0)
 }
 func applyEffectiveDelta(store tree.RetiringStore, state *membershipState, id uint32, change int64, current uint64) error {
+	if err := ensurePersistentReverse(store, state); err != nil {
+		return err
+	}
 	// A new, unused entry also carries a zero delta and must be removed.
 	if change == 0 {
 		found, err := findMembership(store, state.idRoot, id)
@@ -658,4 +665,41 @@ func internAddedBit(store tree.RetiringStore, state *membershipState, baseID, ba
 	// Rust intern_added_bit charges once at entry and delegates to the
 	// shared intern_inner body without a second charge.
 	return internMembershipInner(store, state, source)
+}
+
+// Uncached writers switch once, within the same private transaction.
+func ensurePersistentReverse(store tree.RetiringStore, state *membershipState) error {
+	if state.hashRoot != 1 {
+		return nil
+	}
+	cursor, err := tree.NewForwardCursor[membershipRecord](idCodec{}, store, state.idRoot, false)
+	if err != nil {
+		return err
+	}
+	var root uint32
+	var count uint64
+	for {
+		if count%256 == 0 && state.check != nil {
+			if err := state.check(); err != nil {
+				return err
+			}
+		}
+		record, ok, err := cursor.Next()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		writeHashKey(state.hashScratch, record.digest, record.wordCount, record.id)
+		if err := insertMembershipRecord(store, hashCodec{}, &root, state.hashScratch); err != nil {
+			return err
+		}
+		count++
+	}
+	if count != state.entryCount {
+		return corrupt("membership index rebuild count mismatch")
+	}
+	state.hashRoot = root
+	return nil
 }

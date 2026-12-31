@@ -114,6 +114,7 @@ impl LiveWriter {
         }
         let database_id = self.core.base_info().database_id;
         let operation_nonce = self.core.begin_transaction()?;
+        self.core.set_cache_cancel(cancellation);
         self.recycle(cancellation)?;
         Ok(MembershipState {
             database_id,
@@ -139,6 +140,7 @@ impl LiveWriter {
         let database_id = self.core.base_info().database_id;
         let max_heap_bytes = self.core.max_heap_bytes();
         let operation_nonce = self.core.begin_transaction()?;
+        self.core.set_cache_cancel(cancellation);
         self.recycle(cancellation)?;
         Ok(MembershipState {
             database_id,
@@ -555,5 +557,40 @@ impl TransactionFeedCursor<'_> {
             operation_nonce: self.operation_nonce,
             entry,
         }))
+    }
+}
+
+impl LiveWriter {
+    /// Check whether this generation uses writer-owned membership indexing.
+    pub fn uses_membership_cache(&self) -> bool {
+        self.core.ram_membership()
+    }
+    /// Supply optional lookup storage before starting a live membership transaction.
+    pub fn attach_membership_cache(&mut self, mut cache: crate::MembershipCache) -> Result<()> {
+        self.require_healthy()?;
+        let info = self.core.base_info();
+        if self.core.has_draft() || info.value_kind != ValueKind::Membership {
+            return Err(Error::WrongState("attach to clean membership writer"));
+        }
+        cache.attach(self.main_identity, info);
+        self.core.cache = Some(cache);
+        Ok(())
+    }
+    /// Recover reusable lookup storage after a successful publication.
+    pub fn take_membership_cache(&mut self) -> Option<crate::MembershipCache> {
+        if self.state == super::State::Closed {
+            self.core.cache.take()
+        } else {
+            None
+        }
+    }
+}
+impl MembershipTransaction<'_> {
+    /// Opt into writer-owned indexing before any edits. Existing readers retain their tree.
+    pub fn enable_membership_cache(&mut self) -> Result<()> {
+        self.state.require_active(self.writer)?;
+        self.state.check_or_abort(self.writer)?;
+        self.writer
+            .mutate(|e| e.enable_ram_membership(&self.state.cancellation))
     }
 }

@@ -121,6 +121,7 @@ func beginExactFeed(h mutationHost, name FeedName, create bool, cancellation *Ca
 	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
 		return nil, publicError(err)
 	}
+	h.coreOf().SetReverseCheck(cancellation.check)
 	var member writer.MembershipHandle
 	err = h.coreOf().Mutate(func(edit *writer.WriterEdit) error {
 		// setup_feed (Rust feed_workflow.rs): check, select the feed,
@@ -572,6 +573,7 @@ func beginRenameFeed(h mutationHost, old, new FeedName, cancellation *Cancellati
 	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
 		return nil, publicError(err)
 	}
+	h.coreOf().SetReverseCheck(cancellation.check)
 	err = h.coreOf().Mutate(func(edit *writer.WriterEdit) error {
 		if err := cancellation.check(); err != nil {
 			return err
@@ -622,6 +624,7 @@ func beginDeleteFeed(h mutationHost, name FeedName, cancellation *CancellationTo
 	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
 		return nil, publicError(err)
 	}
+	h.coreOf().SetReverseCheck(cancellation.check)
 	err = h.coreOf().Mutate(func(edit *writer.WriterEdit) error {
 		if err := edit.DeleteCurrentFeedMembership(feed, cancellation.check); err != nil {
 			return err

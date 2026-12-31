@@ -228,13 +228,7 @@ func generation(meta format.Meta) *ValidatedGeneration {
 		TransactionID: meta.TxnID,
 		CommitNonce:   meta.CommitNonce,
 		PageCount:     meta.PageCount,
-		Roots: [13]uint32{
-			meta.RangeRoot, meta.CatalogNameRoot, meta.CatalogIndexRoot,
-			meta.FeedUsedRoot, meta.MembershipIDRoot, meta.MembershipHashRoot,
-			meta.MembershipUsedRoot, meta.MetadataRoot, meta.FreeBitmapRoot,
-			meta.RetirementRoot, meta.StructureIDRoot, meta.StructureHashRoot,
-			meta.StructureUsedRoot,
-		},
+		Roots:         meta.Roots(),
 	}
 }
 

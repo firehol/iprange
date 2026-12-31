@@ -509,3 +509,9 @@ recovery/scratch_maintenance.rs	remove_abandoned_scratch
 snapshot/api.rs	snapshot_to
 validation.rs	validate
 validation.rs	worker_availability
+lib-reexport	MembershipCache
+MembershipCache	MembershipCache::new
+LiveWriter	LiveWriter::attach_membership_cache
+LiveWriter	LiveWriter::take_membership_cache
+LiveWriter	LiveWriter::uses_membership_cache
+MembershipTransaction	MembershipTransaction::enable_membership_cache

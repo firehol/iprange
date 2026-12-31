@@ -35,6 +35,7 @@ func handleFromInterned(interned membershipInterned) MembershipHandle {
 // (Rust DraftStore::membership_state).
 func (s *DraftStore) membershipState() membershipState {
 	return membershipState{
+		check:         s.draft.reverseCheck,
 		idRoot:        s.draft.meta.MembershipIDRoot,
 		hashRoot:      s.draft.meta.MembershipHashRoot,
 		usedRoot:      s.draft.meta.MembershipUsedRoot,
@@ -186,6 +187,12 @@ func (s *DraftStore) finishMembershipDeltasWithCheckpoint(checkpoint func() erro
 	root := s.draft.membershipDeltaRoot
 	pending := &s.draft.membershipDeltaPending
 	state := s.membershipState()
+	if state.hashRoot == 1 && s.draft.changed {
+		if err := ensurePersistentReverse(s, &state); err != nil {
+			return err
+		}
+		s.storeMembershipState(state)
+	}
 	if root == 0 {
 		if pending.isEmpty() {
 			return nil

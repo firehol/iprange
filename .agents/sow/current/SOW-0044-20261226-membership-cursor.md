@@ -660,3 +660,186 @@ At 50/75/90 percent fill, model 42-byte reverse keys including slot
 digest in the ID record and full bitmap equality for every candidate.
 Projected total savings about 5–8 percent. No measured latency claim.
 Decision 165 pending for any implementation. No service changes.
+Dec 30 user selected 165B investigation after the signed two-repo
+checkpoint. Target at least 50 percent fewer dictionary page writes.
+Compare alternatives including range storage costs and immediate
+publication, without changing SDK behavior or the running installation.
+165B private modeling after checkpoint 73313267. Direct 56-slot ID
+pages with 1016 children per directory page model 7311 writes plus
+the reverse tree. Sparse hash-derived IDs complicate exhaustion, used
+bitmap density and lowest-first allocation. Neither is the first choice.
+
+Initial one-range combinations account for 141126 of 201457 IDs but
+only 1.04 percent of ranges. Model a private IPv4 trial with the initial
+multi-range dictionary retained and new small combinations stored in
+the range leaf. Fixed record model adds bitmap length to a 14-byte
+slotted record for inline membership. At the final state 7180984 extra
+payload bytes produce 4119 extra leaves by splitting overflowing leaves
+without repacking. Traversing the 42 interval sets on these final
+boundaries touched 6158 vs 6072 original leaves. Static dictionary path
+model predicts 2769 vs 19424 measured dictionary pages. These are models
+with different scopes, not a measured total. Growing membership, splits,
+branch copies, equality across representations and coalescing, repeated
+inline combinations, oversized values, migration, validation and SDK
+parity need explicit treatment before adoption. No live or SDK changes.
+Decision 166 pending for an isolated trial.
+166 investigation approved after the generalization review. Test
+isolated models against few and many feeds, low and high overlap,
+contiguous and scattered changes, stable and changing distributions
+and both address families. Include combinations that become common
+after bootstrap. Do not select or adopt an SDK format from page
+estimates alone. No deployment or implementation in either SDK.
+166 model results. Private evaluation166 in the mixed replay workspace.
+The fixed-row stress test exposed both transaction-only and history
+promotion failures. Repeating 10000 new 56-byte values across commits
+defeated transaction frequency. Cycling 129 combinations evicted the
+oldest entry from a 128-entry history before reuse. Both produced 147
+extra IPv4 splits. Checking local duplicates and available leaf space
+avoided these splits on fixed keys.
+
+Interval model with initial eight-address runs, 16384 addresses at
+the top of IPv4 or IPv6, 32 edits per case, 10 or 413 possible feeds,
+low or high overlap, blocks of 1024 or 128 scattered addresses, stable
+pool replacements or toggling a feed. Seeds 165–167. Recoalesce by
+logical content and check shared counts and range keys after each edit.
+Model variable-width slotted leaves, approximate parent paths and small
+count overrides. Share initially repeated values, existing shared values,
+repeats within changed rows or the leaf, and values without free space.
+Over 96 pairs, median combined range plus dictionary page savings were
+zero for stable pools, 8.31 and 21.22 percent for 10 and 413 with churn.
+Dictionary-only medians 30.51 and 40.76 percent respectively. No pair
+met 50 percent. 23 of 24 high-feed churn cases split more range pages.
+A separate single-seed fragmented start met 50 percent in one of 32
+pairs. These are layout models, not SDK measurements. No sustained
+I/O, timing, recovery, migration or lookup conclusions. Do not adopt
+this design based on the original 86 percent static projection.
+User approved investigating removal of the persistent reverse index.
+Measure bounded in-memory construction and reuse costs on a private
+copy. Check normal open, update, snapshot and recovery constraints.
+No SDK change, deployment or new format decision.
+167 investigation. Private reverse167 mapped probe on the final real
+sample traversed 12970 ID pages, about 50.7 MiB. A 262144-slot table
+of 32-bit tags and IDs used 2 MiB for 201789 entries. Complete inline
+bitmap equality via ID descent verified every hit. First pass 1071.73
+ms with uncontrolled cache state. Median of next 31 builds 11.10 ms.
+This excludes SDK validation, transaction overhead and growth. A warm
+batched lookup scan with 1, 128 and 1024 known keys took medians 9.35,
+13.81 and 15.00 ms. Scanning per streamed miss is impractical.
+An independent table replay verified 17136855 lookups across initial,
+42 forward and 42 reverse states per run, including a second run with
+16-bit tags. The harness initially counted the shared midpoint twice
+in its expected number of checks. Corrected to 85. Separate fixture
+memory supplied canonical bytes. No integrated SDK latency results.
+
+Removing 9415 reverse pages from 19424 dictionary or 28884 combined
+pages gives an upper bound of 48.47 or 32.60 percent in this replay
+assuming all other writes unchanged. Keep open scan-free. A prototype
+would need caller-owned, budgeted state across closed writers checked
+against file identity and exact generation after locking. Store IDs only,
+verify complete bytes, see draft mutations, discard uncertain state,
+and support an exact bounded fallback. SDK validation and recovery also
+depend on the persisted reverse tree. Decision 167 pending. No adoption.
+167 user requested the comparative test. Isolated single-thread Rust
+release trial on copied data only. Reuse 2 MiB tag table across writer
+lifetimes, rebuild on first use, retain exact bitmap comparison and
+the usual ID tree. Suppress reverse tree writes in private copies.
+These deliberately stale reverse trees cannot be used as SDK output.
+Compare per-generation forward membership, CPU, RSS, elapsed, syncs,
+and pages against unmodified writer with identical feed boundaries.
+167 private writer experiment on 42 net feed changes, alternating
+forward and reverse, independent byte copies, optimized Rust SDK.
+Single thread, single database, one process per 42 edits. Only the
+benchmark uses thread-local state. Real adoption needs explicit ownership,
+budget and generation checks across writers. A missing input symlink
+stopped the initial harness before any transaction. Corrected the path.
+Unbounded first scan in eight pairs raised median peak RSS from 134.75
+to 353.20 MiB despite the 2 MiB table. Releasing mapped translations
+every 24576 records during table construction fixed this on Linux.
+
+Seven fresh paired runs of 42 commits with periodic release. Median
+per run CPU 1857.26 to 1410.49 ms, elapsed 2241.22 to 1760.20 ms,
+linked pages 28392 to 18919, dictionary pages 19118 to 9703,
+process write accounting 133.01 to 90.58 MiB, peak RSS 136.16 to
+88.44 MiB. Includes one index build per run, median 116.83 ms.
+First edit median 74.70 to 170.83 ms. Remaining 287 edits per variant
+summed CPU 12742 to 8870 ms and elapsed 15338 to 11765 ms. Six of seven
+pairs faster overall. First pair 2241 to 2354 ms. One normal sync per
+edit plus one first-open confirmation per fresh database copy.
+No device-level or full pipeline performance claim.
+
+Independent end-state check recomputed all owner counts and matched
+logical digest for 13565042 ranges and 201789 memberships. Separate
+lockstep reverse and forward pass compared range and membership ID
+leaf contents and count overrides at all 84 generation boundaries.
+The intentionally stale reverse index prevents full v4 validation.
+No production format, fallback, rollback, migration or Go changes.
+Unchanged reader smoke check over 200000 IPv4 keys per run matched 112284 hits and aggregate first-word sum across seven pairs. Median elapsed 371.982 vs 339.186 ms. Timing was variable.
+167A approved after the private comparative run. Reuse an application-
+owned bounded RAM reverse index across central writer closes. Build on
+first use, match the exact locked generation, update incrementally and
+discard on uncertainty. Require complete equality, no cached pointers,
+no global cache and no extra normal sync. Resolve general fallback and
+format compatibility before activating the new path.
+167A scope review. Current populated files require a reverse root
+in Rust bootstrap.rs:566 and Go internal/format/meta.go:408.
+A missing root must not silently opt a damaged database into a new
+mode. Existing immutable output is append-only. Proposed 168A is a
+marked opt-in live membership format for the central file, preserving
+ordinary and immutable behavior and converting through a verified
+private rebuild. Proposed 169A is to fall back atomically to the
+persistent index when a matching cache cannot be provided within
+budget, maintaining the persistent mode until explicit opt-in again.
+Preserve existing data on failure. Decisions pending.
+168A and 169A approved. Opt in only live membership files. Keep
+persistent indexes for existing and immutable files. Convert on a
+private verified copy. When no usable cache fits, build the persistent
+tree once and publish it atomically, retaining that mode. Abort leaves
+the previous generation intact. Both SDKs must understand the mode.
+Implementation invariant. Reverse root 1 is a reserved non-page marker
+only on linked membership headers. Physical root inventories omit it.
+Zero still cannot describe a populated dictionary. Convert by retiring
+the old reverse tree in a private draft, then verifying a private copy
+before rollout. Validate duplicates using existing membership slots.
+
+169A validation and replay, 2026-12-30. Rust/C suites passed 700
+tests including mixed Go writes and capacity fallback. Go tagged
+format, bootstrap, writer, validation, recovery, live, bitmap and
+mixed Rust child passed. Architecture, mmap source/runtime and
+four-target source graph passed. Parity inventory still fails for
+the same 19 older exports. The new Rust-only cache API is recorded.
+Go readers accept the marker and Go mutation restores persistent mode.
+
+Four paired release runs of 42 central edits, alternating order and
+direction. Median CPU 1633 to 1197 ms, elapsed 3327 to 1731 ms,
+changed pages 28347.5 to 18840 and process write accounting 125.85 to
+86.06 MiB per pass. Elapsed varied with host contention. First cold
+forward edit about 66 to 165 ms. Peak observed RSS 173 to 129 MiB.
+Every pass matched range and ID leaf payloads. An independent final
+scan matched 13,564,643 ranges and 201,457 IDs including effective
+counts and canonical bitmap digest. New mode had one sync per edit.
+Forced persistent fallback with 231 changes took 1.19 s and about
+351 MiB peak RSS. Validation and explicit reconversion passed.
+Offline conversion including verification peaked at 642 MiB RSS.
+170A approved. Default writer table sizes itself from live ID count,
+grows before exceeding 80% load and shrinks after substantial removal.
+Retain the explicit byte-budget constructor for existing SDK callers.
+Rehash in memory, preserve exact identity checks and independent
+validation. Required growth failure restores persistent indexing
+atomically. Optional shrink failure retains the usable table.
+170A implementation. Default table reserves 1.5 slots per ID rounded
+up, minimum eight slots. Resize in memory, checking cancellation every
+1024 slots, and shrink below roughly one-third occupancy after deltas.
+The cold table does no dictionary scan for metadata-only changes.
+Use wide multiplication for hash scaling when slots exceed 32 bits.
+Allocation failure during required growth follows the existing fallback.
+Verified 220000 entries, cancelled resize, impossible reservation,
+growth and shrink to empty with reopen and reuse. Matching worker
+reruns passed 701 SDK/C tests plus the new live resize integration
+test. Earlier runs overlapped a worker replacement and were invalid.
+Release replay. Four paired 42-edit passes against persistent indexing.
+Median elapsed 2062 to 1700 ms, CPU 1607 to 1207 ms, changed pages
+28347.5 to 18840 and process write volume 134.70 to 90.74 MiB.
+One sync per cached edit. First cold edit 84 to 159 ms. Table had
+302186 slots after first edit. Independent scan verified 13564643
+ranges and 201457 IDs with matching canonical digest and owners.
+Architecture, mmap storage and runtime, and source graph gates passed.

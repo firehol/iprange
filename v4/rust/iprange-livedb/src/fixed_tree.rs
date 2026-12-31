@@ -162,6 +162,19 @@ impl<T: Store> PageSource for T {
 }
 
 pub(crate) trait RetiringStore: Store {
+    fn reverse_cache(&self) -> Option<&crate::MembershipCache> {
+        None
+    }
+    fn reverse_cache_mut(&mut self) -> Option<&mut crate::MembershipCache> {
+        None
+    }
+    fn reserve_reverse(&mut self, n: u64) -> Result<bool> {
+        Ok(self.reverse_cache().is_some_and(|c| c.fits(n)))
+    }
+    fn release_scan(&self) {}
+    fn check_scan(&self) -> Result<()> {
+        Ok(())
+    }
     fn retire_pages(&mut self, pages: &[u32]) -> Result<()>;
 }
 

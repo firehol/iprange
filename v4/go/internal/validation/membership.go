@@ -36,25 +36,33 @@ func validateMembership(ctx *context) error {
 			return err
 		}
 	}
-	var previous format.MembershipHashKey
-	hasPrevious := false
-	catalog := reader.NewImmutable(ctx.mapping, ctx.meta)
-	hashResult, err := walkTree(ctx, ctx.meta.MembershipHashRoot, ObjectMembershipReverseIndex, membershipHashCodec(), func(ctx *context, pageNumber uint32, cell []byte) error {
-		return validateMembershipHash(ctx, pageNumber, cell, &previous, &hasPrevious, catalog)
-	})
-	if err != nil {
-		return err
-	}
-	if hashResult.records != ctx.meta.MembershipEntryCount {
-		if err := membershipCountMismatch(ctx, ObjectMembershipReverseIndex); err != nil {
+	if !ctx.meta.RAMMembership() {
+		var previous format.MembershipHashKey
+		hasPrevious := false
+		catalog := reader.NewImmutable(ctx.mapping, ctx.meta)
+		hashResult, err := walkTree(ctx, ctx.meta.MembershipHashRoot, ObjectMembershipReverseIndex, membershipHashCodec(), func(ctx *context, pageNumber uint32, cell []byte) error {
+			return validateMembershipHash(ctx, pageNumber, cell, &previous, &hasPrevious, catalog)
+		})
+		if err != nil {
 			return err
+		}
+		if hashResult.records != ctx.meta.MembershipEntryCount {
+			if err := membershipCountMismatch(ctx, ObjectMembershipReverseIndex); err != nil {
+				return err
+			}
 		}
 	}
 	used, err := validateBitmap(ctx, ctx.meta.MembershipUsedRoot, ctx.meta.MembershipIDLimit, bitmap.KindMembership)
 	if err != nil {
 		return err
 	}
-	return finishMembership(ctx, idResult.records, used, maximumID)
+	if err := finishMembership(ctx, idResult.records, used, maximumID); err != nil {
+		return err
+	}
+	if ctx.meta.RAMMembership() {
+		return validateUnique(ctx)
+	}
+	return nil
 }
 
 // membershipIDCodec is the Codec of the ID tree (Rust IdCodec: fixed
@@ -460,7 +468,7 @@ func validateMembershipSlotRefcount(ctx *context, slot Slot) error {
 }
 
 func validateMembershipSlotReverse(ctx *context, slot Slot) error {
-	if slot.Defined && !slot.ReverseSeen {
+	if !ctx.meta.RAMMembership() && slot.Defined && !slot.ReverseSeen {
 		return membershipReverseFinding(ctx, nil)
 	}
 	return nil
@@ -506,4 +514,47 @@ func membershipHashFinding(ctx *context, page *uint32) error {
 // whose stored digest disagrees with its bitmap (Rust report_digest).
 func membershipDigestFinding(ctx *context, page *uint32) error {
 	return ctx.emit(ReasonMembershipHashInvalid, ObjectMembershipDictionary, page, nil, nil)
+}
+
+// After owner validation, reuse the two count fields for bucket heads and links.
+func validateUnique(ctx *context) error {
+	slots := ctx.memberships.slots
+	catalog := reader.NewImmutable(ctx.mapping, ctx.meta)
+	for i := range slots {
+		if err := ctx.checkpoint(); err != nil {
+			return err
+		}
+		slots[i].StoredRefcnt = 0
+	}
+	for i, item := range slots {
+		if err := ctx.checkpoint(); err != nil {
+			return err
+		}
+		if !item.Defined {
+			continue
+		}
+		b := uint64(format.U32(item.Digest[:])) % uint64(len(slots))
+		link := slots[b].StoredRefcnt
+		slots[i].RangeCount = link
+		slots[b].StoredRefcnt = uint64(i) + 1
+		for link != 0 {
+			if err := ctx.checkpoint(); err != nil {
+				return err
+			}
+			prev := slots[link-1]
+			if prev.Digest == item.Digest && prev.WordCount == item.WordCount {
+				equal, err := equalMemberships(ctx, catalog, prev.ID, item.ID, item.WordCount)
+				if err != nil {
+					return err
+				}
+				if equal {
+					if err := membershipDigestFinding(ctx, nil); err != nil {
+						return err
+					}
+				}
+			}
+			link = prev.RangeCount
+		}
+	}
+	return nil
 }

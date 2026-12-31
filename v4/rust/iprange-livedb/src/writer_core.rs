@@ -80,6 +80,7 @@ pub(crate) struct WriterCore {
     mapping: Mapping,
     base: Bootstrap,
     budget: PageBudget,
+    pub(crate) cache: Option<crate::MembershipCache>,
     draft: Option<Draft>,
     unproved_tail_end: Option<u64>,
 }
@@ -90,11 +91,15 @@ impl WriterCore {
             mapping,
             base,
             budget,
+            cache: None,
             draft: None,
             unproved_tail_end: None,
         }
     }
 
+    pub(crate) fn ram_membership(&self) -> bool {
+        self.base.meta.ram_membership()
+    }
     pub(crate) fn base_info(&self) -> WriterInfo {
         self.base.meta.into()
     }
@@ -158,6 +163,7 @@ impl WriterCore {
         let nonce = random::nonzero_128()?;
         let mut draft = Draft::new(self.base.meta, nonce)?;
         draft.proof.counts = crate::owner_counts::Counts::read(self.selected_header()?)?;
+        draft.cache = self.cache.take();
         self.draft = Some(draft);
         Ok(nonce)
     }
@@ -315,5 +321,12 @@ impl WriterCore {
             .as_ref()
             .map(|draft| draft.meta)
             .unwrap_or(self.base.meta)
+    }
+}
+impl WriterCore {
+    pub(crate) fn set_cache_cancel(&mut self, cancel: &crate::CancellationToken) {
+        if let Some(draft) = self.draft.as_mut() {
+            draft.cache_cancel = Some(cancel.clone())
+        }
     }
 }

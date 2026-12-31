@@ -304,8 +304,8 @@ func TestParityLedgerMatchesTheGoSurface(t *testing.T) {
 		"scratch_maintenance remove_checkpointed_scratch":    "public scratch-removal export; the internal machine exists in internal/recovery",
 		"binary-format-v4.md:3155+ version-matched worker":   "worker containment implemented (m5 slice E + regression 2026-08-29 fail-closed) as an internal routing mechanism with no root symbol; the row stays missing-by-symbol with the implementation evidence in its note",
 		"publication/security/apple.rs filesec creator-only": "darwin creator-only publication machine is internal (implemented and proven in the authorized arm64 round)",
-		"output_protection_holds":                           "Rust CLI-output proof-only observer (sol round-6/7); the Go twin is the internal security.CreatorOnlyCommitment authority — no Go root symbol by design",
-		"secure_output_file":                                "Rust CLI-output applying authority export (sol round-6/7); the Go twin is the internal security.SecureCreatorOnly — no Go root symbol by design",
+		"output_protection_holds":                            "Rust CLI-output proof-only observer (sol round-6/7); the Go twin is the internal security.CreatorOnlyCommitment authority — no Go root symbol by design",
+		"secure_output_file":                                 "Rust CLI-output applying authority export (sol round-6/7); the Go twin is the internal security.SecureCreatorOnly — no Go root symbol by design",
 	}
 	for ref, note := range requiredMissing {
 		if _, listed := missingRefs[ref]; !listed {
@@ -501,6 +501,7 @@ func methodOf(ref string) string {
 // is machine-checkable against the surface (Direction C requires the
 // named Go types to exist in the ledger).
 var rustTypeDivergence = map[string]string{
+	"MembershipCache":           "Only Rust offers writer-owned slots. Go reconstructs a persistent reverse tree in the draft.",
 	"Result":                    "no Go equivalent: Go functions return (value, error) pairs",
 	"Ipv4Key":                   "Go uses IPv4 (uint32 alias) / IPv6 key structs named IPv4/IPv6",
 	"Ipv6Key":                   "Go uses IPv4 (uint32 alias) / IPv6 key structs named IPv4/IPv6",
@@ -696,12 +697,12 @@ func publicItemName(chunk string) (string, bool) {
 
 // exportNamesOf extracts every public name one COMPLETE lib.rs export
 // declaration publishes and reports whether the declaration's syntax
-// was handled. A grouped re-export (``pub use path::{a, b as c}``)
-// carries one name per group member, the alias when ``as`` renames it.
+// was handled. A grouped re-export (“pub use path::{a, b as c}“)
+// carries one name per group member, the alias when “as“ renames it.
 // Wildcard stars and braces without a closing brace are unhandled —
 // the caller fails closed on them instead of skipping. The caller
 // passes declarations WITHOUT their terminating semicolon (it chunks
-// on semicolons); inline ``pub mod`` blocks carrying braces are
+// on semicolons); inline “pub mod“ blocks carrying braces are
 // unhandled for the same reason.
 func exportNamesOf(declaration string) ([]string, bool) {
 	declaration = strings.TrimSpace(declaration)
@@ -903,12 +904,12 @@ var publicMarkers = []string{
 
 // exportNamesIn walks the COMPLETE export declarations of a lib.rs
 // source. Block comments are removed first (they are lexical
-// whitespace), then line comments are stripped — a trailing ``// note``
+// whitespace), then line comments are stripped — a trailing “// note“
 // must not glue two declarations into one chunk — and the text is
 // chunked on every semicolon, so a commented export and the
 // declaration after it, or two declarations sharing one physical
 // line, are each examined on their own. Any chunk that does not
-// itself start with ``pub use``/``pub mod`` but contains one anyway is
+// itself start with “pub use“/“pub mod“ but contains one anyway is
 // reported as unhandled (an export glued inside a larger chunk), as
 // is any export declaration whose syntax the walker cannot parse: the
 // gate fails closed instead of silently skipping.
@@ -1037,7 +1038,7 @@ func exportNamesIn(source string) (names, unhandled []string) {
 
 // TestGroupedExportDeclarationsYieldTheirNames is the detector for the
 // extraction above: a grouped re-export must yield every name in the
-// group (the alias for ``as`` members), in the single-line form AND
+// group (the alias for “as“ members), in the single-line form AND
 // the multiline form the repository itself uses, because the round-7
 // finding was a grouped declaration the scan skipped and the round-8
 // finding was the same escape for the multiline spelling. Malformed

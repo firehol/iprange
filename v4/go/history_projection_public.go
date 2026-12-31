@@ -154,6 +154,7 @@ func projectHistory(h mutationHost, source HistoryProjectionSource, windows []Hi
 	if err := h.coreOf().BeginMembershipWorkflow(); err != nil {
 		return nil, publicError(err)
 	}
+	h.coreOf().SetReverseCheck(cancellation.check)
 	internalWindows := make([]writer.HistoryWindow, len(windows))
 	for index, window := range windows {
 		internalWindows[index] = writer.HistoryWindow{FeedName: window.FeedName, Cutoff: window.Cutoff}

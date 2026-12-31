@@ -458,3 +458,9 @@ impl<'a> WriterEdit<'a> {
             .merge_last_seen(&self.base, refresh_value, cutoff, cancellation)
     }
 }
+
+impl WriterEdit<'_> {
+    pub(crate) fn enable_ram_membership(&mut self, cancel: &CancellationToken) -> Result<()> {
+        self.store.enable_ram_membership(cancel)
+    }
+}

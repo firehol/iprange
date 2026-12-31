@@ -236,7 +236,7 @@ Each meta page is exactly 4,096 bytes. Bytes `[0,256)` have this layout:
 | 152 | 4 | `catalog_index_root` | numeric-index root or zero |
 | 156 | 4 | `feed_used_root` | feed used-bitmap root or zero |
 | 160 | 4 | `membership_id_root` | membership dictionary root or zero |
-| 164 | 4 | `membership_hash_root` | reverse-index root or zero |
+| 164 | 4 | `membership_hash_root` | reverse-index root, zero, or §9.2 marker 1 |
 | 168 | 4 | `membership_used_root` | membership-ID used-bitmap root or zero |
 | 172 | 4 | `metadata_root` | first metadata chunk or zero |
 | 176 | 4 | `free_bitmap_root` | free-page bitmap root or zero |
@@ -446,9 +446,9 @@ The following root/count relations are bootstrap invariants:
 - `range_record_count == 0` if and only if `range_root == 0`;
 - `active_feed_count == 0` requires both catalog roots and `feed_used_root` zero;
   a nonzero active count requires all three roots nonzero;
-- `membership_entry_count == 0` requires both dictionary roots and
+- `membership_entry_count == 0` requires both physical dictionary roots and
   `membership_used_root` zero and `membership_id_limit == 1`; a nonzero count
-  requires all three roots nonzero;
+  requires ID and used roots plus either a reverse root or the §9.2 marker.
 - `structure_entry_count == 0` requires both structure dictionary roots and
   `structure_used_root` zero and `structure_id_limit == 1`; a nonzero count
   requires all three roots nonzero;
@@ -788,6 +788,27 @@ Either representation is conforming when its record fits.
 lookup key, not an integrity substitute for page CRC validation.
 
 ### 9.2 Membership reverse index
+
+A linked live membership generation may explicitly opt into writer-owned
+reverse lookup by storing 1 in the reverse root field. This reserved
+value never identifies a tree page. Omit it from physical inventories,
+including for an empty dictionary. Unlinked, structured and direct
+files cannot use this marker. Immutable builders emit persistent indexes.
+Readers resolve IDs through the unchanged dictionary. Validation of a
+marked generation checks canonical uniqueness directly from those IDs,
+including full word comparisons on equal hashes. Zero remains invalid
+for a populated dictionary.
+
+A writer may reuse a complete table only for the same file identity,
+database ID, transaction ID and commit nonce after successful publication.
+Reconstruct cold tables from the ID tree on demand. A short hash is
+only a candidate filter. Compare the entire canonical bitmap before
+reusing an ID. If storage is unavailable or capacity is exceeded,
+construct the persistent tree in the same private draft. Publish it
+together with the edit or discard the draft on failure. Subsequent
+updates retain that tree until another explicit conversion. Existing
+readers keep their pinned generations. Upgrade readers and workers
+before converting a private verified copy.
 
 The hash tree is ordered by the tuple:
 

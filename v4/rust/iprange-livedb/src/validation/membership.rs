@@ -97,24 +97,29 @@ pub(crate) fn validate<S: ValidationSink>(context: &mut Context<'_, S>) -> Resul
         count_mismatch(context, ValidationObject::MembershipDictionary)?;
     }
 
-    let mut previous_hash = None;
-    let hash_result = tree::walk::<HashCodec, S, _>(
-        context,
-        context.meta.membership_hash_root,
-        ValidationObject::MembershipReverseIndex,
-        |context, page, cell| validate_hash(context, page, cell, &mut previous_hash),
-    )?;
-    if hash_result.records != context.meta.membership_entry_count {
-        count_mismatch(context, ValidationObject::MembershipReverseIndex)?;
+    if !context.meta.ram_membership() {
+        let mut previous_hash = None;
+        let hash_result = tree::walk::<HashCodec, S, _>(
+            context,
+            context.meta.membership_hash_root,
+            ValidationObject::MembershipReverseIndex,
+            |context, page, cell| validate_hash(context, page, cell, &mut previous_hash),
+        )?;
+        if hash_result.records != context.meta.membership_entry_count {
+            count_mismatch(context, ValidationObject::MembershipReverseIndex)?;
+        }
     }
-
     let used = bitmap::validate(
         context,
         context.meta.membership_used_root,
         context.meta.membership_id_limit,
         Kind::Membership,
     )?;
-    finish(context, id_result.records, used, maximum_id)
+    finish(context, id_result.records, used, maximum_id)?;
+    if context.meta.ram_membership() {
+        validate_unique(context)?;
+    }
+    Ok(())
 }
 
 fn validate_record<S: ValidationSink, P: ByteSource>(
@@ -480,7 +485,7 @@ fn validate_slot_reverse<S: ValidationSink>(
     context: &mut Context<'_, S>,
     slot: super::membership_table::Slot,
 ) -> Result<()> {
-    if slot.defined && !slot.reverse_seen {
+    if !context.meta.ram_membership() && slot.defined && !slot.reverse_seen {
         reverse_finding(context, None)?;
     }
     Ok(())
@@ -544,4 +549,47 @@ fn refcount_finding<S: ValidationSink>(
         None,
         None,
     )
+}
+
+// Owner checks are complete. Reuse the two count fields as bucket heads
+// and links so a missing reverse tree needs no additional validation budget.
+fn validate_unique<S: ValidationSink>(ctx: &mut Context<'_, S>) -> Result<()> {
+    let mut table = ctx
+        .memberships
+        .take()
+        .ok_or(Error::Corrupt("missing membership table"))?;
+    let slots = &mut table.slots;
+    for slot in slots.iter_mut() {
+        ctx.checkpoint()?;
+        slot.stored_refcount = 0;
+    }
+    for i in 0..slots.len() {
+        ctx.checkpoint()?;
+        let item = slots[i];
+        if !item.defined {
+            continue;
+        }
+        let bucket =
+            u32::from_le_bytes(item.digest[..4].try_into().unwrap()) as usize % slots.len();
+        let mut link = slots[bucket].stored_refcount;
+        slots[i].range_count = link;
+        slots[bucket].stored_refcount = i as u64 + 1;
+        while link != 0 {
+            ctx.checkpoint()?;
+            let prev = slots[link as usize - 1];
+            if prev.digest == item.digest && prev.word_count == item.word_count {
+                if equal_memberships(ctx, prev.id, item.id, item.word_count)? {
+                    ctx.emit(
+                        ValidationReason::MembershipHashInvalid,
+                        ValidationObject::MembershipDictionary,
+                        None,
+                        None,
+                        None,
+                    )?;
+                }
+            }
+            link = prev.range_count;
+        }
+    }
+    Ok(())
 }

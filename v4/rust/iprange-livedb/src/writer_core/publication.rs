@@ -41,6 +41,9 @@ impl WriterCore {
 
     pub(crate) fn prepare(&mut self, cancellation: &CancellationToken) -> Result<()> {
         let draft = self.draft.as_mut().ok_or(Error::NoPendingTransaction)?;
+        if draft.meta.ram_membership() {
+            draft.cache_cancel = Some(cancellation.clone());
+        }
         let mut store = DraftStore::new(
             &mut self.mapping,
             self.base.meta.page_count,
@@ -144,7 +147,7 @@ impl WriterCore {
             committed_bytes,
             physical_bytes,
         };
-        self.draft = None;
+        self.cache = self.draft.take().and_then(|d| d.cache);
         self.unproved_tail_end = None;
         if committed_bytes < physical_bytes && committed_bytes < previous_bytes {
             crate::fault::crash("commit.before_tail_trim");

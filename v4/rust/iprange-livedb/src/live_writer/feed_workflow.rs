@@ -137,6 +137,7 @@ impl LiveWriter {
         cancellation: &CancellationToken,
     ) -> Result<()> {
         self.core.begin_membership_workflow()?;
+        self.core.set_cache_cancel(cancellation);
         self.recycle(cancellation)
     }
 

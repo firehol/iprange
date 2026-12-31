@@ -232,6 +232,17 @@ impl DraftStore<'_> {
         let mut root = self.draft.membership_delta_root;
         let mut pending = self.draft.membership_delta_pending;
         let mut state = self.membership_state();
+        if state.hash_root == 1
+            && self.draft.changed
+            && !self
+                .draft
+                .cache
+                .as_ref()
+                .is_some_and(|c| c.supports(state.entry_count))
+        {
+            membership_dictionary::ensure_reverse(self, &mut state, false)?;
+            self.store_membership_state(state);
+        }
         if root == 0 {
             if pending.is_empty() {
                 return Ok(());
@@ -255,6 +266,11 @@ impl DraftStore<'_> {
         self.draft.membership_delta_root = 0;
         self.draft.membership_delta_pending = membership_delta::Pending::new();
         self.store_membership_state(state);
+        if state.hash_root == 1 {
+            if let Some(cache) = self.draft.cache.as_mut() {
+                cache.trim(checkpoint)?;
+            }
+        }
         let owner_count = match self.draft.meta.value_kind {
             ValueKind::Membership => self.draft.meta.range_record_count,
             ValueKind::Structured => self.draft.meta.structure_entry_count,
@@ -384,5 +400,28 @@ fn require_empty_delta(root: u32, pending: membership_delta::Pending) -> Result<
         Err(Error::Corrupt(
             "transaction contains unexpected membership refcount state",
         ))
+    }
+}
+
+impl DraftStore<'_> {
+    pub(crate) fn enable_ram_membership(&mut self, cancel: &CancellationToken) -> Result<()> {
+        if self.draft.changed {
+            return Err(Error::WrongState("select indexing before editing"));
+        }
+        let meta = self.draft.meta;
+        if !crate::fixed_tree::RetiringStore::reserve_reverse(self, meta.membership_entry_count)? {
+            return Err(Error::BudgetExceeded(
+                "membership cache too small for conversion",
+            ));
+        }
+        if meta.ram_membership() {
+            return Ok(());
+        }
+        if meta.membership_hash_root != 0 {
+            membership_dictionary::retire_reverse(self, meta.membership_hash_root, cancel)?;
+        }
+        self.draft.meta.membership_hash_root = 1;
+        self.draft.changed = true;
+        Ok(())
     }
 }

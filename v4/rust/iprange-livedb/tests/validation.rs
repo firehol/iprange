@@ -606,3 +606,105 @@ fn live_owner_counts_survive_reopen_and_return_to_base() {
         }
     }
 }
+
+#[test]
+fn cached_membership_survives_reopen_then_falls_back_on_growth() {
+    let paths = Paths::new("cached");
+    let cancel = CancellationToken::new();
+    create_live(
+        &paths.live,
+        AddressFamily::Ipv4,
+        ValueKind::Membership,
+        iprange_livedb::StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        4,
+        &cancel,
+        true,
+    )
+    .unwrap();
+    let mut cache = Some(iprange_livedb::MembershipCache::new(24).unwrap());
+    for (i, name) in ["a", "b", "a", "c", "d"].into_iter().enumerate() {
+        let mut writer = LiveWriter::open(&paths.live, transaction_budget(), &cancel).unwrap();
+        assert_eq!(writer.uses_membership_cache(), (1..=3).contains(&i));
+        if let Some(c) = cache.take() {
+            writer.attach_membership_cache(c).unwrap();
+        }
+        let mut tx = writer.begin_membership_transaction(&cancel).unwrap();
+        if i == 0 {
+            tx.enable_membership_cache().unwrap();
+        }
+        let feed = tx.ensure_feed(FeedName::new(name).unwrap()).unwrap();
+        let k = Ipv4Key(10 * i as u32);
+        assert!(tx
+            .apply_feed_v4(k, k, feed, MembershipOperation::Union)
+            .unwrap());
+        assert!(tx.commit().unwrap().cause.is_none());
+        cache = writer.take_membership_cache();
+        assert_eq!(cache.is_some(), i < 3);
+        writer.close().unwrap();
+        assert!(
+            validate(
+                &paths.live,
+                ValidationMode::LiveCurrent,
+                &ValidationBudget::heap_only(1 << 20, 2),
+                &cancel,
+                &mut |f: &iprange_livedb::validation::ValidationFinding| panic!("{f:?}")
+            )
+            .unwrap()
+            .valid
+        );
+    }
+}
+
+#[test]
+fn dynamic_cache_grows_shrinks_and_reuses_after_empty_commit() {
+    let paths = Paths::new("cached-resize");
+    let cancel = CancellationToken::new();
+    create_live(
+        &paths.live,
+        AddressFamily::Ipv4,
+        ValueKind::Membership,
+        iprange_livedb::StructureKind::None,
+        ValueTag::new(b"membership").unwrap(),
+        4,
+        &cancel,
+        true,
+    )
+    .unwrap();
+    let mut cache = iprange_livedb::MembershipCache::default();
+    for step in 0..3 {
+        let mut writer = LiveWriter::open(&paths.live, transaction_budget(), &cancel).unwrap();
+        assert_eq!(writer.uses_membership_cache(), step != 0);
+        writer.attach_membership_cache(cache).unwrap();
+        let mut tx = writer.begin_membership_transaction(&cancel).unwrap();
+        if step == 0 {
+            tx.enable_membership_cache().unwrap();
+        }
+        for i in 0..32 {
+            let feed = tx
+                .ensure_feed(FeedName::new(&format!("feed{i}")).unwrap())
+                .unwrap();
+            let k = Ipv4Key(2 * i);
+            let op = if step == 1 {
+                MembershipOperation::Difference
+            } else {
+                MembershipOperation::Union
+            };
+            assert!(tx.apply_feed_v4(k, k, feed, op).unwrap());
+        }
+        assert!(tx.commit().unwrap().cause.is_none());
+        cache = writer.take_membership_cache().unwrap();
+        writer.close().unwrap();
+        assert!(
+            validate(
+                &paths.live,
+                ValidationMode::LiveCurrent,
+                &ValidationBudget::heap_only(1 << 20, 2),
+                &cancel,
+                &mut |f: &iprange_livedb::validation::ValidationFinding| panic!("{f:?}")
+            )
+            .unwrap()
+            .valid
+        );
+    }
+}

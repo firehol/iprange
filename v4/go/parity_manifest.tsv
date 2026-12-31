@@ -870,3 +870,8 @@ surface	LiveWriter::address_family		removed	Go fixes the address family at open 
 surface	LocalBasename::from_path	BasenameFromPath	present	Go exports the SDK basename constructor as BasenameFromPath (canonical internal live.LocalBasenameFromPath; Rust LocalBasename::from_path parity)
 surface	PublicationProblem::owned		removed	Go has no public PublicationProblem type; CLI problem objects are built from SDK errors
 surface	validation.rs worker_availability		removed	Go exposes worker availability only through the CLI-local system.describe fault_worker probe; no public SDK symbol
+surface	MembershipCache::new		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
+surface	LiveWriter::attach_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
+surface	LiveWriter::take_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
+surface	LiveWriter::uses_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
+surface	MembershipTransaction::enable_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.

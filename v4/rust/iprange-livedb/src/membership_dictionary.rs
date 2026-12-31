@@ -3,6 +3,15 @@
 mod algebra;
 mod blob;
 pub(crate) mod codec;
+mod reverse;
+pub(crate) use reverse::ensure as ensure_reverse;
+pub(crate) fn retire_reverse<S: RetiringStore>(
+    s: &mut S,
+    root: u32,
+    c: &crate::CancellationToken,
+) -> Result<()> {
+    fixed_tree::retire_tree::<HashCodec, _, _>(s, root, || c.check())
+}
 mod record;
 
 use sha2::{Digest, Sha256};
@@ -139,6 +148,7 @@ pub(crate) fn apply_effective_delta<S: RetiringStore>(
     delta: Delta,
     current: Option<u64>,
 ) -> Result<()> {
+    reverse::ensure(store, state, false)?;
     // A new, unused entry also carries a zero delta and must be removed.
     if delta.change == 0 {
         let found = find_record(store, state.id_root, delta.id)?
@@ -247,6 +257,21 @@ fn intern_inner<S: RetiringStore, W: Words<S>>(
     let word_count = words.word_count();
     require_word_count(word_count)?;
     let digest = hash_words(store, words)?;
+    reverse::ensure(store, state, false)?;
+    if state.hash_root == 1 {
+        let cache = reverse::cache(store)?;
+        if let Some(id) = cache.find(reverse::tag(digest), |id| {
+            equal_words(store, state.id_root, id, words)
+        })? {
+            return Ok(Interned {
+                id,
+                word_count,
+                created: false,
+            });
+        }
+        reverse::ensure(store, state, true)?;
+        return insert_new(store, state, words, digest);
+    }
     if let Some(id) = find_equal(store, state, words, digest)? {
         return Ok(Interned {
             id,
@@ -276,12 +301,16 @@ fn insert_new<S: RetiringStore, W: Words<S>>(
     let id = allocate_id(store, state)?;
     let record = encode_record(store, words, id, digest)?;
     mutate_insert::<IdCodec, S>(store, &mut state.id_root, record.as_slice())?;
-    let hash = encode_hash(HashKey {
-        digest,
-        word_count: words.word_count(),
-        id,
-    });
-    mutate_insert::<HashCodec, S>(store, &mut state.hash_root, &hash)?;
+    if state.hash_root == 1 {
+        reverse::cache_mut(store)?.insert(reverse::tag(digest), id)?;
+    } else {
+        let hash = encode_hash(HashKey {
+            digest,
+            word_count: words.word_count(),
+            id,
+        });
+        mutate_insert::<HashCodec, S>(store, &mut state.hash_root, &hash)?;
+    }
     state.entry_count = state
         .entry_count
         .checked_add(1)
@@ -396,15 +425,19 @@ fn finish_record_removal<S: RetiringStore>(
     state: &mut State,
     record: &Record,
 ) -> Result<()> {
-    fixed_tree::delete_retiring::<HashCodec, S>(
-        store,
-        &mut state.hash_root,
-        HashKey {
-            digest: record.digest,
-            word_count: record.word_count,
-            id: record.id,
-        },
-    )?;
+    if state.hash_root == 1 {
+        reverse::cache_mut(store)?.remove(reverse::tag(record.digest), record.id)?;
+    } else {
+        fixed_tree::delete_retiring::<HashCodec, S>(
+            store,
+            &mut state.hash_root,
+            HashKey {
+                digest: record.digest,
+                word_count: record.word_count,
+                id: record.id,
+            },
+        )?;
+    }
     release_storage(store, record)?;
     clear_used_id(store, state, record.id)?;
     state.entry_count = state
