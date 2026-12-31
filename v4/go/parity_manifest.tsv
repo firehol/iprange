@@ -895,3 +895,7 @@ surface	private_build	PrivateBuild	missing	Rust SDK extension has no exported Go
 surface	private_build direct_v4	PrivateBuildDirectV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
 surface	private_build feed_v4	PrivateBuildFeedV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
 surface	relocate_live_registration	RelocateLiveRegistration	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	normalize_ranges_v4	NormalizeRangesV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	normalize_ranges_v6	NormalizeRangesV6	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	LiveReader::open_random_access	OpenLiveReaderRandomAccess	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	LiveWriter::open_random_access	OpenLiveWriterRandomAccess	missing	Rust SDK extension has no exported Go counterpart. Track until ported.

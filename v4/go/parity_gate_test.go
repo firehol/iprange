@@ -320,6 +320,10 @@ func TestParityLedgerMatchesTheGoSurface(t *testing.T) {
 		"private_build direct_v4":               "Rust SDK extension awaiting a Go counterpart",
 		"private_build feed_v4":                 "Rust SDK extension awaiting a Go counterpart",
 		"relocate_live_registration":            "Rust SDK extension awaiting a Go counterpart",
+		"normalize_ranges_v4":                   "Rust SDK extension awaiting a Go counterpart",
+		"normalize_ranges_v6":                   "Rust SDK extension awaiting a Go counterpart",
+		"LiveReader::open_random_access":        "Rust SDK extension awaiting a Go counterpart",
+		"LiveWriter::open_random_access":        "Rust SDK extension awaiting a Go counterpart",
 
 		"CancellationToken::from_poll":                       "Rust async poll integration is not portable to Go; the nil token is the uncancellable form (recorded divergence)",
 		"scratch_maintenance remove_checkpointed_scratch":    "public scratch-removal export; the internal machine exists in internal/recovery",

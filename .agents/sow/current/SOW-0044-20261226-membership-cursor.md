@@ -1075,3 +1075,13 @@ tests, formatting and all-target checks passed. SDK Clippy completed with
 existing warnings. Consumer release traces saw both expected MADV_RANDOM
 calls through 1024 addresses and neither above. Paired replay outputs
 matched and the private 866-file integrity report agreed with baseline.
+
+Checkpoint follow-up, 2026-12-31. The Go source inventory check on s390x
+identified both Rust normalization exports missing after 185A. Review of
+the same delta found the two 187A random-access constructors absent too.
+Record all four in the existing inventory and required-missing ledger,
+following the earlier Rust-only extension convention. No Go surface or
+runtime behavior changes. Verify native and emulated parity checks.
+
+Native and qemu-s390x TestParity checks passed. The separate hosted coverage
+upload reported missing project write permission. No credentials changed.

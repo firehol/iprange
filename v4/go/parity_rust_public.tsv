@@ -545,3 +545,7 @@ lib-reexport	private_build
 private_build.rs	direct_v4
 private_build.rs	feed_v4
 lib-reexport	relocate_live_registration
+lib-reexport	normalize_ranges_v4
+lib-reexport	normalize_ranges_v6
+LiveReader	LiveReader::open_random_access
+LiveWriter	LiveWriter::open_random_access
