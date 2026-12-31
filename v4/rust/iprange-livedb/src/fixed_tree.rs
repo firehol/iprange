@@ -56,9 +56,9 @@ pub(crate) trait Codec {
     fn read_leaf<S: ByteSource>(cell: S) -> Result<Self::Leaf>;
     fn write_key(key: Self::Key, output: &mut [u8]);
 
-    fn validate_leaf<S: ByteSource>(cell: S) -> Result<()> {
+    fn validate_leaf<S: ByteSource>(cell: S) -> Result<Self::Leaf> {
         crate::work::leaf_validation(1);
-        Self::read_leaf(cell).map(drop)
+        Self::read_leaf(cell)
     }
 
     fn fixed_cell_size(level: u16) -> Option<usize> {

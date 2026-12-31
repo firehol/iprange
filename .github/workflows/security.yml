@@ -66,6 +66,8 @@ jobs:
             make \
             pkg-config
 
+      - uses: ./.github/actions/c-reference
+
       - name: Generate LCOV report
         run: |
           ./autogen.sh

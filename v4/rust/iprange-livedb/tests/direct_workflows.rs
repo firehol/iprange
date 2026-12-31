@@ -922,3 +922,108 @@ fn reclaim_refuses_an_open_draft_and_a_zero_page_limit() {
     ));
     writer.close().unwrap();
 }
+
+#[test]
+fn unordered_refresh_replays_once_across_runs_and_heap_fallbacks() {
+    let token = CancellationToken::new();
+    let mut rows: Vec<_> = (0..9000).rev().map(|n| address(n * 4, n * 4 + 1)).collect();
+    rows.extend([
+        address(0, 1),
+        address(2, 5),
+        address(6, 8),
+        address(u32::MAX, u32::MAX),
+    ]);
+    for max_heap_bytes in [1, (256 << 10) + 1024, 2 << 20] {
+        let files = TestPair::new("refresh-order");
+        create_live(
+            &files.main,
+            AddressFamily::Ipv4,
+            ValueKind::Direct,
+            iprange_livedb::StructureKind::None,
+            ValueTag::LAST_SEEN,
+            1,
+            &token,
+            true,
+        )
+        .unwrap();
+        let limit = TransactionBudget {
+            max_heap_bytes,
+            ..budget()
+        };
+        let mut writer = LiveWriter::open(&files.main, limit, &token).unwrap();
+        let mut refresh = writer.begin_last_seen_refresh(100, 0, &token).unwrap();
+        for chunk in rows.chunks(17) {
+            refresh.add_ranges_v4_slice(chunk).unwrap();
+        }
+        let prepared = changed(refresh.finish_input().unwrap());
+        assert_eq!(prepared.report().input_record_count, rows.len() as u64);
+        assert_eq!(prepared.report().input_normalized_interval_count, 8999);
+        assert_eq!(
+            prepared.report().input_addresses,
+            Cardinality129::from_u64(18005)
+        );
+        prepared.commit().unwrap();
+        writer.close().unwrap();
+        validate_live(&files.main);
+        let mut writer = LiveWriter::open(&files.main, limit, &token).unwrap();
+        let mut refresh = writer.begin_last_seen_refresh(100, 0, &token).unwrap();
+        let mut ordered = rows.clone();
+        ordered.sort_unstable_by_key(|r| r.from);
+        refresh.add_ranges_v4_slice(&ordered).unwrap();
+        assert!(matches!(
+            refresh.finish_input().unwrap(),
+            FinishedWorkflow::NoChange(_)
+        ));
+        writer.close().unwrap();
+    }
+}
+
+#[test]
+fn unordered_ipv6_refresh_preserves_both_limbs_and_aborts_on_cancel() {
+    let files = TestPair::new("refresh-v6");
+    let token = CancellationToken::new();
+    create_live(
+        &files.main,
+        AddressFamily::Ipv6,
+        ValueKind::Direct,
+        iprange_livedb::StructureKind::None,
+        ValueTag::FIRST_SEEN,
+        1,
+        &token,
+        true,
+    )
+    .unwrap();
+    let mut rows: Vec<_> = (0..8200)
+        .rev()
+        .map(|n| {
+            let key = Ipv6Key {
+                hi: n % 4,
+                lo: n * 3,
+            };
+            AddressRange { from: key, to: key }
+        })
+        .collect();
+    rows.push(AddressRange {
+        from: Ipv6Key::MAX,
+        to: Ipv6Key::MAX,
+    });
+    let mut writer = LiveWriter::open(&files.main, budget(), &token).unwrap();
+    let cancel = CancellationToken::new();
+    let mut refresh = writer.begin_first_seen_refresh(40, &cancel).unwrap();
+    refresh.add_ranges_v6_slice(&rows).unwrap();
+    cancel.cancel();
+    assert!(
+        matches!(refresh.finish_input(), Err(Error::TransactionAborted(cause)) if matches!(*cause, Error::Cancelled))
+    );
+    let mut refresh = writer.begin_first_seen_refresh(41, &token).unwrap();
+    for batch in rows.chunks(113) {
+        refresh.add_ranges_v6_slice(batch).unwrap();
+    }
+    let mut sink = Additions(Vec::new(), false);
+    let prepared = changed(refresh.finish_input_with_removals_v6(&mut sink).unwrap());
+    rows.sort_unstable_by_key(|r| r.from);
+    assert_eq!(sink.0, rows);
+    prepared.commit().unwrap();
+    writer.close().unwrap();
+    validate_live(&files.main);
+}

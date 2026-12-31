@@ -1,0 +1,16 @@
+name: Build pinned C reference
+description: Provide the independent C executable expected by the legacy test fixtures
+runs:
+  using: composite
+  steps:
+    - name: Build reference outside the package checkout
+      shell: bash
+      run: |
+        set -euxo pipefail
+        ref=02f98e6d9a196caf2678f32aee7799e8316988c2
+        work=$(mktemp -d "$RUNNER_TEMP/c-reference.XXXXXXXX")
+        git fetch --no-tags --depth=1 origin "$ref"
+        git archive "$ref" CMakeLists.txt cmake src | tar -x -C "$work"
+        cmake -S "$work" -B "$work/build" -DCMAKE_BUILD_TYPE=Release
+        cmake --build "$work/build" --target iprange --parallel 2
+        sudo install -m 0755 "$work/build/iprange" /usr/bin/iprange

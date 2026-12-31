@@ -20,6 +20,9 @@ import (
 // umask independence and the worker path's hostile-umask survival are
 // pinned separately.
 func TestRecoveryFollowsSourceEndToEnd(t *testing.T) {
+	if !workerRouted() {
+		t.Skip("recovery requires the version-matched worker on a supported platform")
+	}
 	installWorkerForTest(t)
 	requireLiveCreation(t)
 	t.Setenv("IPRANGE_CREATOR_ONLY", "")
@@ -146,6 +149,9 @@ func TestRecoveryFollowsSourceEndToEnd(t *testing.T) {
 // Rust twin: recovery_follows_source.rs
 // recovery_follows_the_source_with_the_switch_on.
 func TestRecoveryFollowsSourceWithSwitchOn(t *testing.T) {
+	if !workerRouted() {
+		t.Skip("recovery requires the version-matched worker on a supported platform")
+	}
 	installWorkerForTest(t)
 	requireLiveCreation(t)
 	t.Setenv("IPRANGE_CREATOR_ONLY", "1")
@@ -193,6 +199,9 @@ func TestRecoveryFollowsSourceWithSwitchOn(t *testing.T) {
 // worker-coordinated recover. Rust twin: recovery_follows_source.rs
 // recovery_survives_a_hostile_umask.
 func TestRecoverySurvivesAHostileUmask(t *testing.T) {
+	if !workerRouted() {
+		t.Skip("recovery requires the version-matched worker on a supported platform")
+	}
 	installWorkerForTest(t)
 	requireLiveCreation(t)
 	t.Setenv("IPRANGE_CREATOR_ONLY", "")

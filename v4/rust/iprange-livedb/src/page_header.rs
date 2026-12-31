@@ -62,10 +62,13 @@ pub(crate) fn common_problem<S: ByteSource>(page: S, selected_txn: u64) -> Optio
 
 pub(crate) fn common_valid<S: ByteSource>(page: S) -> bool {
     page.len() == PAGE_SIZE
-        && (page.equals(0, LINKED)
-            || (u32_source(page, MAGIC) == Some(MAGIC_WORD)
-                && page.byte(FLAGS) == Some(0)
-                && u16_le(page, HEADER_BYTES) == SIZE as u16))
+        && match u32_source(page, MAGIC) {
+            Some(LINKED_WORD) => true,
+            Some(MAGIC_WORD) => {
+                page.byte(FLAGS) == Some(0) && u16_le(page, HEADER_BYTES) == SIZE as u16
+            }
+            _ => false,
+        }
 }
 
 pub(crate) fn has_magic<S: ByteSource>(page: S) -> bool {
@@ -98,7 +101,7 @@ pub(crate) fn item_count<S: ByteSource>(page: S) -> usize {
 }
 
 pub(crate) fn level<S: ByteSource>(page: S) -> u16 {
-    if page.equals(0, LINKED) {
+    if u32_source(page, MAGIC) == Some(LINKED_WORD) {
         u16::from(page.byte(LEVEL).unwrap_or_default())
     } else {
         u16_le(page, LEVEL)

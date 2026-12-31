@@ -4,6 +4,7 @@ package calleropen
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -581,8 +582,7 @@ func readDescriptorTable() (entries, poller, eventpoll, eventfd int, ok bool) {
 			if offset+dirent64HeaderSize > n {
 				return 0, 0, 0, 0, false
 			}
-			reclen := int(uint16(buffer[offset+dirent64ReclenOffset]) |
-				uint16(buffer[offset+dirent64ReclenOffset+1])<<8)
+			reclen := int(binary.NativeEndian.Uint16(buffer[offset+dirent64ReclenOffset:]))
 			if reclen < dirent64HeaderSize || offset+reclen > n {
 				return 0, 0, 0, 0, false
 			}

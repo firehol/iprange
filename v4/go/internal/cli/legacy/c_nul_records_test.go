@@ -32,6 +32,7 @@
 package legacy
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1426,14 +1427,14 @@ var nulTwins = [][2]string{
 }
 
 // writeNulFixtures recreates the measured fixture directory byte for byte.
-func writeNulFixtures(t *testing.T, dir string) {
+func writeNulFixtures(t *testing.T, dir string, order binary.ByteOrder) {
 	t.Helper()
 	for name, payload := range nulFixtures {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("create %s: %v", path, err)
 		}
-		if err := os.WriteFile(path, []byte(payload), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(cFixtureOrder(payload, order)), 0o644); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
@@ -1441,22 +1442,24 @@ func writeNulFixtures(t *testing.T, dir string) {
 
 func TestNulTextRecordsMatchC(t *testing.T) {
 	dir := t.TempDir()
-	writeNulFixtures(t, dir)
+	writeNulFixtures(t, dir, binary.NativeEndian)
+	refDir, order := referenceFixtures(t, dir, writeNulFixtures)
 	for _, c := range nulCases {
 		c := c
 		t.Run(c.label, func(t *testing.T) {
-			assertCParity(t, dir, c)
+			assertCParity(t, dir, refDir, order, c)
 		})
 	}
 }
 
 func TestNulListEntryCutsMatchC(t *testing.T) {
 	dir := t.TempDir()
-	writeNulFixtures(t, dir)
+	writeNulFixtures(t, dir, binary.NativeEndian)
+	refDir, order := referenceFixtures(t, dir, writeNulFixtures)
 	for _, c := range nulListEntryCases {
 		c := c
 		t.Run(c.label, func(t *testing.T) {
-			assertCParity(t, dir, c)
+			assertCParity(t, dir, refDir, order, c)
 		})
 	}
 }
@@ -1494,7 +1497,7 @@ func TestNulTextRecordsResolvedByC(t *testing.T) {
 			"TestNulListEntryCutsMatchC ran here regardless", cReference, err)
 	}
 	dir := t.TempDir()
-	writeNulFixtures(t, dir)
+	writeNulFixtures(t, dir, binary.NativeEndian)
 	for _, argv := range nulResolverCases {
 		argv := argv
 		t.Run(strings.Join(argv, " "), func(t *testing.T) {
@@ -1520,7 +1523,7 @@ func TestNulTextRecordsResolvedByC(t *testing.T) {
 // rule and not only the reference.
 func TestNulTruncationMatchesItsTwin(t *testing.T) {
 	dir := t.TempDir()
-	writeNulFixtures(t, dir)
+	writeNulFixtures(t, dir, binary.NativeEndian)
 	for _, pair := range nulTwins {
 		erc, eout, eerr := runLegacyChild(t, dir, []string{pair[0]})
 		vrc, vout, verr := runLegacyChild(t, dir, []string{pair[1]})

@@ -180,30 +180,20 @@ where
 {
     let mut lower = 0;
     let mut upper = header.item_count;
-    let mut last = None;
+    // The upper bound is either the end sentinel or an already probed key.
+    let mut candidate = None;
     while lower < upper {
         let middle = lower + (upper - lower) / 2;
         crate::work::key_probe(1);
         let current = key_at(middle)?;
-        last = Some((middle, current));
         if current < key {
             lower = middle + 1;
         } else {
             upper = middle;
+            candidate = Some(current);
         }
     }
-    let exists = if lower >= header.item_count {
-        false
-    } else {
-        let current = match last.filter(|(index, _)| *index == lower) {
-            Some((_, current)) => current,
-            None => {
-                crate::work::key_probe(1);
-                key_at(lower)?
-            }
-        };
-        current == key
-    };
+    let exists = candidate == Some(key);
     if insertion || exists || lower == 0 {
         Ok((lower, exists))
     } else {

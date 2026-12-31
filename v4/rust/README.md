@@ -104,8 +104,10 @@ committed representation is compressed.
 The writer accepts unordered, duplicate, adjacent, and overlapping ranges and
 normalizes them directly into destination COW pages. Direct assignments apply
 in arrival order: a later range overwrites only the addresses it covers.
-Ordinary ingestion never presorts input and never creates an external sorting
-file.
+IPv4 and IPv6 timestamp refreshes can sort unordered, value-free input
+within the writer's heap budget. Ascending streams keep the bulk builder.
+When sorting does not fit, the writer falls back to private tree insertion.
+No workflow requires callers to sort input or creates an external sorting file.
 
 The public Rust SDK exposes:
 
@@ -232,20 +234,20 @@ behavior programs.
 
 ## Measured publisher workloads
 
-Build the fault worker in the same optimized profile, then run the desired
-matrix:
+From the repository root, use the build and staging commands in the
+[performance workflow](../../.github/workflows/v4-rust-performance.yml).
+Set `RUNNER_TEMP` to a private scratch directory first. These commands
+use Cargo's artifact paths and place the optimized benchmark and its
+matching fault worker side by side. Running through `cargo bench` alone
+can leave the executable outside the worker's search path.
+
+Choose a matrix after staging in the same shell.
 
 ```bash
-nice cargo build --manifest-path v4/rust/Cargo.toml \
-  --profile bench -p iprange-livedb --bin iprange-v4-worker
-nice cargo bench --manifest-path v4/rust/Cargo.toml \
-  --bench update_ipsets -- smoke
-nice cargo bench --manifest-path v4/rust/Cargo.toml \
-  --bench update_ipsets -- scale
-nice cargo bench --manifest-path v4/rust/Cargo.toml \
-  --bench update_ipsets -- local
-nice cargo bench --manifest-path v4/rust/Cargo.toml \
-  --bench update_ipsets -- ci
+nice "$stage/update_ipsets" smoke
+nice "$stage/update_ipsets" scale
+nice "$stage/update_ipsets" local
+nice "$stage/update_ipsets" ci
 nice cargo bench --manifest-path v4/rust/Cargo.toml \
   --bench component_floors -- suite
 ```

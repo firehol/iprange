@@ -47,6 +47,7 @@ package legacy
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -223,14 +224,14 @@ func runCChild(t *testing.T, dir string, argv []string) (int, string, string) {
 // cFixture mirrors the directory the expectations were measured over. The
 // binary payloads are the C's own --print-binary output, so a validation
 // case tests the released format rather than a reconstruction of it.
-func writeFixtures(t *testing.T, dir string) {
+func writeFixtures(t *testing.T, dir string, order binary.ByteOrder) {
 	t.Helper()
 	for name, payload := range cFixtures {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatalf("create %s: %v", path, err)
 		}
-		if err := os.WriteFile(path, []byte(payload), 0o644); err != nil {
+		if err := os.WriteFile(path, []byte(cFixtureOrder(payload, order)), 0o644); err != nil {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
@@ -244,7 +245,9 @@ func writeFixtures(t *testing.T, dir string) {
 // assertCParity checks one measured contract: the engine's rc, stdout and
 // masked stderr must equal the pinned bytes, and the C reference - when it
 // is installed - must agree with the same pinned bytes.
-func assertCParity(t *testing.T, dir string, c cCase) {
+func assertCParity(t *testing.T, dir, refDir string, refOrder binary.ByteOrder, c cCase) {
+	raw := c.stdout
+	c.stdout = nativeCFixture(raw)
 	t.Helper()
 	rc, out, errs := runLegacyChild(t, dir, c.argv)
 	masked := maskWallclock(errs)
@@ -260,7 +263,8 @@ func assertCParity(t *testing.T, dir string, c cCase) {
 	if cOracleUnavailable(t) {
 		return
 	}
-	crc, cout, cerrs := runCChild(t, dir, c.argv)
+	c.stdout = cFixtureOrder(raw, refOrder)
+	crc, cout, cerrs := runCChild(t, refDir, c.argv)
 	if crc != c.rc || cout != c.stdout || maskWallclock(cerrs) != c.stderr {
 		t.Errorf("%s: the pinned expectation drifted from %s:\n got rc %d out %q err %q\nwant rc %d out %q err %q",
 			c.label, cReference, crc, cout, maskWallclock(cerrs), c.rc, c.stdout, c.stderr)
@@ -270,13 +274,14 @@ func assertCParity(t *testing.T, dir string, c cCase) {
 func runCParityCases(t *testing.T, cases []cCase) {
 	t.Helper()
 	dir := t.TempDir()
-	writeFixtures(t, dir)
+	writeFixtures(t, dir, binary.NativeEndian)
+	refDir, order := referenceFixtures(t, dir, writeFixtures)
 	for _, c := range cases {
 		c := c
 		t.Run(c.label, func(t *testing.T) {
 			// The cases run in one process against one fixture
 			// directory; the child does not modify it.
-			assertCParity(t, dir, c)
+			assertCParity(t, dir, refDir, order, c)
 		})
 	}
 }
@@ -296,7 +301,7 @@ func TestBinaryInputDiagnosticsMatchC(t *testing.T) { runCParityCases(t, cCasesB
 // directories that hold no files.
 func TestCParityFixtureSetIsComplete(t *testing.T) {
 	dir := t.TempDir()
-	writeFixtures(t, dir)
+	writeFixtures(t, dir, binary.NativeEndian)
 	for _, name := range []string{"one.iprange", "dir/a.txt", "dir/z\xffy.txt",
 		"bad\xffname.iprange", "v1\xff.bin", "d_badflag.bin", "d6_badfamily.bin"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {

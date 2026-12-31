@@ -843,3 +843,137 @@ One sync per cached edit. First cold edit 84 to 159 ms. Table had
 302186 slots after first edit. Independent scan verified 13564643
 ranges and 201457 IDs with matching canonical digest and owners.
 Architecture, mmap storage and runtime, and source graph gates passed.
+171A approved. Repair CI failures surfaced by the signed checkpoint.
+Keep performance limits and worker lookup policy intact. Run the exact
+Cargo benchmark artifact beside its matching release worker. Repair
+coverage reference setup, Go export inventory and big-endian test
+execution without relaxing validation or changing release behavior.
+
+171A local validation, 2026-12-31
+
+- The application architecture regression is tracked in SOW-0137.
+- The package and coverage jobs build an independent C reference at
+  02f98e6d9a196caf2678f32aee7799e8316988c2. The package runner uses
+  Ubuntu 24.04 for the existing non-UTF-8 argument tests. The local
+  instrumented build passed 121 fixtures and six C unit programs with
+  the installed oracle. All nine affected fixtures passed separately
+  against the pinned build. LCOV upload and hosted packaging remain
+  unverified. Workflow syntax and whitespace checks passed.
+- The Linux descriptor counter now reads native record lengths.
+  The legacy C binary test data follows each process's byte order.
+  The v4 file format is unchanged. The parity ledger tracks Rust-only
+  operations as missing in Go. Recovery success cases run on native
+  Linux, with unavailable-worker behavior checked on s390x.
+- Go passed 25 native packages and 23 emulated s390x packages.
+  Review identified a timing gap in the new signal helper. Wait for
+  EOF shutdown or queue backlog before signalling. Serialize only the
+  EOF-first test to avoid parallel startup during its 25 ms window.
+  The final RPC suite passed twice natively and once under emulation.
+  All three targeted native recovery tests executed and passed.
+- The performance job now stages Cargo's exact bench-profile artifacts
+  together. All 26 scenarios execute. Four runs on the shared EPYC
+  host failed timing checks in different combinations. Direct replacement
+  ranged from 506 to 849 ms, last-seen refresh from 697 to 1253 ms,
+  combined workflow from 2545 to 3202 ms. Each passed individually.
+  The affinity run passed 25 of 26 with last-seen at 851 ms against
+  786 ms. No baseline, sample count or threshold changes.
+- A diagnostic thin LTO run passed 24 of 26. Direct replacement took
+  804 ms and last-seen refresh 936 ms. This did not resolve the failures.
+  Keep the original bench profile. Hosted CI and consistent performance
+  remain open. Local logs are under .local/shared/evidence/157a/171*.
+
+172 approved. Optimize fixed-tree lower-bound probe reuse, local gap
+neighbor decoding and page magic checks separately. Keep the public
+API, disk format, corruption checks, benchmark inputs and gates intact.
+Compare adjacent optimized builds on identical inputs and run the full
+performance matrix and SDK regression tests before reporting results.
+
+172 evidence, 2026-12-31
+
+Retain the upper key until lower-bound convergence. A variant tracking
+equality on every upper update performed worse in alternating trials.
+The regression case probes indexes 4, 2, 3 exactly once. Pass decoded
+leaves through LocalGap, retaining the existing validation count and
+range checks. Read linked and ordinary magic as a little-endian word,
+preserving size, flags and level semantics.
+
+Callgrind instructions in millions, 30,000 records, whole case including
+setup, separate bench builds with matching workers. Rows are cumulative.
+
+| Build | Direct replace | Last seen | Random direct lookup |
+|---|---:|---:|---:|
+| Unchanged | 92.139 | 260.578 | 992.142 |
+| Upper key | 92.382 | 258.822 | 988.022 |
+| Decoded neighbors | 91.692 | 258.680 | 987.453 |
+| Header words | 91.462 | 258.166 | 974.982 |
+
+One instrumented intermediate refresh lost the worker terminal record.
+The table uses the validated repeat. All three final cases validated.
+Six alternating million-record runs on the same core showed replacement
+median 874 to 774 ms and refresh 998 to 1228 ms. Baseline replacement
+alone ranged 541 to 1179 ms. No consistent elapsed time improvement
+established. Logs are under .local/shared/evidence/157a/172*.
+
+SDK cargo test passed including cross-language checks. Formatting and
+normal Clippy passed. Strict warnings-as-errors stopped on the existing
+manual character comparison in build.rs line 35.
+
+Final standard matrix passed 24/26. The combined workflow passed at
+2613 ms against 2934 ms. Refresh was 894 ms against 786 ms and first
+ascending feed 195 ms against 174 ms. Eight alternating trials after
+the matrix measured median refresh 888 to 870 ms and first ascending
+feed 150 to 146 ms. Refresh remains over budget even on the original
+build. The gate remains open with unchanged thresholds.
+
+173 refresh profile, diagnostic only
+
+Seven optimized million-range traces measured median input 709.1 ms,
+merge 132.3 ms, commit 92.1 ms and open plus close below 1 ms.
+Callgrind isolated the second apply_last_seen call. Of 5.076 billion
+instructions, 61.3% went to input, including 49% of total for local
+gap insertion. One syscall trace recorded one fsync (69.7 ms).
+The benchmark shifts permuted ranges by 10%. The ingester instead
+uses first-seen with an ordered source and separate removal updates.
+
+Six alternating trials per variant with the same seed and SDK library
+in private harnesses. Changing only second input order yielded 878 to
+234 ms. Including generation and sorting of one million IPv4 pairs
+inside the timer yielded 862 to 257 ms with an 8 MB vector. All cases
+passed benchmark validation. This is diagnostic evidence, not a new
+baseline. No shipping implementation or benchmark changes. Any SDK
+change must preserve streaming, heap budgets, cancellation, error
+semantics and the ordered path. Evidence in ci171 scratch profile173.
+
+174A approved. Optimize unordered IPv4 and IPv6 first-seen and last-seen
+input with caller-budgeted sorting. Use a small inline prefix across
+batches to select streaming or buffering before starting the private
+tree. Preserve ordered allocation behavior. On late disorder or an
+exhausted sort budget use the existing general path. Count and validate
+original input once. Bound cancellation intervals during sort and replay.
+Keep direct replacement, feed semantics, on-disk format and CI unchanged.
+
+174A implementation and validation
+
+- Rust and Go use 32 inline records. An early inversion selects buffered
+  normalization. Later disorder follows the normal private tree path.
+  Buffer growth includes old and new storage in the budget. The IPv4
+  locator has a separate allowance within that same limit. Cancellation
+  checks cover copying, sorting each 4,096-record run and merging.
+- Go binds direct workflow handles to their original draft and releases
+  the sorting buffer on abort. A stale copied handle cannot write into
+  a newer draft. Rust and Go tests exercise low heap, multiple batches,
+  cancellation, IPv6 ordering and duplicate or overlapping IPv4 ranges.
+- Rust SDK and C ABI tests, formatting, Clippy with existing warnings,
+  native Go suite and targeted s390x emulation passed. Six paired Rust
+  runs measured 732 to 284 ms median refresh, with file length reduced
+  from 37,187,584 to 28,360,704 bytes. The buffer peaked at 1,048,576
+  IPv4 pairs (8 MiB) with 4 MiB of old capacity during the last growth.
+  Allocation counters are cumulative, about 16 MiB. Ascending feed
+  medians were 137 and 136 ms.
+- The initial 26-case matrix passed 25, missing ascending feed insertion
+  at 184 ms against 174 ms. The combined workload passed at 2517 ms.
+- Three paired Go million-range benchmark runs versus archived HEAD
+  measured 1105 to 555 ms. Median process peak RSS rose from 46,216 to
+  50,268 KiB. The logical file lengths matched the Rust runs. No service
+  changes. These are SDK cases, not end-to-end ingester measurements.
+- Repeat matrix passed 25/26. Refresh 274 ms and feed insertion 130 ms passed. Direct replacement 663 ms exceeded 624 ms. Limits unchanged.

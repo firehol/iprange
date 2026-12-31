@@ -3,7 +3,6 @@
 use crate::error::{Error, Result};
 use crate::fixed_tree::{self, RetiredPages, RetiringStore, Store};
 use crate::key::IpKey;
-use crate::mapping::ByteSource;
 use crate::range_tree::{self, RangeCodec, Record as Range};
 
 mod assign;
@@ -16,8 +15,8 @@ pub(crate) use assign::{
 pub(crate) use coverage::{finish_input_untracked, push_private_untracked, UnionInput};
 #[cfg(test)]
 use coverage::{finish_private, union_private, UnionState};
-pub(crate) use locator::AssignmentInput;
 use locator::{insert_private_input_gap, PrivateInputInsert, UnionAssignmentInput};
+pub(crate) use locator::{AssignmentInput, MAX_LOCATOR_BYTES};
 
 pub(crate) trait RangeStore: RetiringStore {
     fn range_record_added(&mut self, value: u32) -> Result<()>;
@@ -52,13 +51,12 @@ struct PrivateGap<K> {
 impl<K: IpKey> fixed_tree::LocalGap<RangeCodec<K>> for PrivateGap<K> {
     type Reject = Range<K>;
 
-    fn previous<B: ByteSource>(
+    fn previous(
         &mut self,
         exact: bool,
-        cell: Option<B>,
+        cell: Option<Range<K>>,
     ) -> Result<fixed_tree::LocalPrevious<Self::Reject>> {
-        if let Some(cell) = cell {
-            let previous = range_tree::decode_cell::<K, _>(cell)?;
+        if let Some(previous) = cell {
             if exact
                 || previous.to >= self.range.from
                 || (previous.value == self.range.value
@@ -70,14 +68,10 @@ impl<K: IpKey> fixed_tree::LocalGap<RangeCodec<K>> for PrivateGap<K> {
         Ok(fixed_tree::LocalPrevious::Accept)
     }
 
-    fn next<B: ByteSource>(
-        &mut self,
-        cell: Option<B>,
-    ) -> Result<fixed_tree::LocalNext<Self::Reject>> {
-        let Some(cell) = cell else {
+    fn next(&mut self, cell: Option<Range<K>>) -> Result<fixed_tree::LocalNext<Self::Reject>> {
+        let Some(next) = cell else {
             return Ok(fixed_tree::LocalNext::Accept);
         };
-        let next = range_tree::decode_cell::<K, _>(cell)?;
         if next.from > self.range.to
             && (next.value != self.range.value || self.range.to.checked_next() != Some(next.from))
         {

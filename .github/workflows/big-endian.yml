@@ -49,6 +49,10 @@ jobs:
           cargo miri test --target s390x-unknown-linux-gnu \
             -p iprange-livedb --no-default-features --lib big_endian_portable_
 
+      - name: Go — exercise worker recovery on a supported host
+        working-directory: v4/go
+        run: go test -count=1 -run '^TestRecovery(FollowsSourceEndToEnd|FollowsSourceWithSwitchOn|SurvivesAHostileUmask)$' .
+
       - name: Go — full suite under qemu-s390x (big-endian)
         working-directory: v4/go
         env:

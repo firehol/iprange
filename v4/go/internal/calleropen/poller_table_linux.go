@@ -4,6 +4,7 @@ package calleropen
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"strconv"
 	"unsafe"
@@ -91,8 +92,7 @@ func procSelfFdCount() (inUse int, completed bool) {
 			if offset+dirent64HeaderSize > n {
 				return 0, false // truncated record header
 			}
-			reclen := int(uint16(buffer[offset+dirent64ReclenOffset]) |
-				uint16(buffer[offset+dirent64ReclenOffset+1])<<8)
+			reclen := int(binary.NativeEndian.Uint16(buffer[offset+dirent64ReclenOffset:]))
 			if reclen < dirent64HeaderSize || offset+reclen > n {
 				return 0, false // malformed record
 			}

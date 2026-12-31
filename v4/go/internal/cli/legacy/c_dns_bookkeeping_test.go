@@ -655,6 +655,8 @@ func TestDNSBookkeepingMatchesCByteForByte(t *testing.T) {
 	writeDNSFixtures(t, dir)
 	for _, c := range dnsBookkeepingByte {
 		c := c
+		raw := c.stdout
+		c.stdout = nativeCFixture(raw)
 		t.Run(c.label, func(t *testing.T) {
 			requireDNSAnswers(t, c)
 			rc, out, masked := runDNSCase(t, dir, c)
@@ -664,6 +666,9 @@ func TestDNSBookkeepingMatchesCByteForByte(t *testing.T) {
 			assertDNSCounts(t, c.label, masked)
 			if cOracleUnavailable(t) {
 				return
+			}
+			if strings.HasPrefix(raw, "iprange binary format ") {
+				c.stdout = cFixtureOrder(raw, referenceOrder(t))
 			}
 			crc, cout, cerrs := runCChild(t, dir, c.argv)
 			assertDNSWaitingShape(t, c.label+" (the C reference)", cerrs)

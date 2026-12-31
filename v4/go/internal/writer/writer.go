@@ -48,10 +48,11 @@ type WriterInfo struct {
 // of the committed generation plus the declared page budget (Rust
 // WriterCore). At most one unpublished COW draft exists in later chunks.
 type Core struct {
-	m       *mapping.Mapping
-	base    bootstrap.Result
-	revised bool
-	budget  PageBudget
+	releaseTimestamp func()
+	m                *mapping.Mapping
+	base             bootstrap.Result
+	revised          bool
+	budget           PageBudget
 	// draft is the open COW transaction, or nil (Rust WriterCore::draft;
 	// installed by the workflows and by reclamation).
 	draft *Draft
@@ -81,6 +82,7 @@ func (c *Core) requireHealthy() error {
 // discard (Rust abort_after_source State::Unusable): the draft state is
 // unknown, so every mutating entry point fails closed until Close.
 func (c *Core) MarkUnresolved(err error) {
+	c.ReleaseTimestamp()
 	c.draft = nil
 	c.unprovedTailEnd = nil
 	c.unresolved = err
@@ -352,4 +354,7 @@ func (c *Core) TailCleanupState() TailCleanupState {
 }
 
 // Close releases the mapping and the exclusive lifetime lock.
-func (c *Core) Close() error { return c.m.Close() }
+func (c *Core) Close() error {
+	c.ReleaseTimestamp()
+	return c.m.Close()
+}

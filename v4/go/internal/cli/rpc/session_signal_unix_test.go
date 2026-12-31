@@ -41,11 +41,14 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		return
 	}
 	var err error
+	session := NewSession()
 	switch mode {
 	case "idle":
-		// Blocking input with no data: the session waits for a signal.
+		// One completed request proves dispatch is running. Keep input open
+		// without further data so the session waits for a signal.
 		r, _ := io.Pipe()
-		err = NewSession().Run(r, io.Discard)
+		probe := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"iprange.v1.system.describe","params":{}}` + "\n")
+		err = session.Run(io.MultiReader(probe, r), os.Stdout)
 	case "wedged":
 		// Pipelined input into a writer that never drains: the events
 		// channel fills and shutdown cannot begin (stalled stdout).
@@ -54,7 +57,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 			input.WriteString("{\"jsonrpc\":\"2.0\",\"id\":" + strconv.Itoa(i) +
 				",\"method\":\"iprange.v1.system.describe\",\"params\":{}}\n")
 		}
-		err = NewSession().Run(strings.NewReader(input.String()), blockingWriter{})
+		err = session.Run(strings.NewReader(input.String()), blockingWriter{session, mode})
 	case "mid-drain":
 		// A slow handler occupies the worker after EOF; a signal sent
 		// during the drain must still produce a non-zero exit through
@@ -63,13 +66,15 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		registry["iprange.v1.slowtest"] = registeredMethod{
 			validate: func(params json.RawMessage) error { return nil },
 			handle: func(st *SessionState, params json.RawMessage) (any, *HandlerError) {
+				<-session.shutdownDone
+				fmt.Fprintln(os.Stdout, "ready")
 				time.Sleep(400 * time.Millisecond)
 				return map[string]any{"slow": true}, nil
 			},
 		}
 		defer delete(registry, "iprange.v1.slowtest")
 		input := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"iprange.v1.slowtest\",\"params\":{}}\n"
-		err = NewSession().Run(strings.NewReader(input), io.Discard)
+		err = session.Run(strings.NewReader(input), io.Discard)
 	case "partial-wedge":
 		// The client pipelines a few dozen frames, stops, keeps stdin
 		// open and never reads stdout: the worker blocks on the
@@ -84,7 +89,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 			input.WriteString("{\"jsonrpc\":\"2.0\",\"id\":" + strconv.Itoa(i) +
 				",\"method\":\"iprange.v1.system.describe\",\"params\":{}}\n")
 		}
-		err = NewSession().Run(strings.NewReader(input.String()), blockingWriter{})
+		err = session.Run(strings.NewReader(input.String()), blockingWriter{session, mode})
 	case "drain-wedge":
 		// One request whose response blocks the writer, then EOF: the
 		// worker is blocked mid-write while the main loop joins it
@@ -94,7 +99,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// process-lifetime watchdog must still force the exit
 		// (role-round finding).
 		input := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"iprange.v1.system.describe\",\"params\":{}}\n"
-		err = NewSession().Run(strings.NewReader(input), blockingWriter{})
+		err = session.Run(strings.NewReader(input), blockingWriter{session, mode})
 	case "eof-drain-wedge":
 		// Operations P2 (wave-19.18): one request whose response
 		// blocks the writer forever, then EOF, with no signal.  The
@@ -102,7 +107,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// itself with exit 0; pre-fix shutdown joined the wedged
 		// worker unboundedly and the process leaked.
 		input := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"iprange.v1.system.describe\",\"params\":{}}\n"
-		err = NewSession().Run(strings.NewReader(input), blockingWriter{})
+		err = session.Run(strings.NewReader(input), blockingWriter{session, mode})
 	case "eof-fullpipe-wedge":
 		// Operations P2 (wave-19.18), production shape (p9): one
 		// batch frame whose encoded response is ~961 KB, written to
@@ -110,7 +115,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// EOF.  The worker blocks in write(2) once the 64 KiB pipe
 		// buffer fills; the bounded EOF final drain must exit 0 by
 		// itself.
-		err = NewSession().Run(os.Stdin, os.Stdout)
+		err = session.Run(os.Stdin, os.Stdout)
 	case "oversize-fullpipe-wedge":
 		// Session P2 (wave-19.18 integration review), production
 		// shape: one batch frame whose encoded response is ~961 KB is
@@ -122,7 +127,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// synchronously before shutdown(1), so the bounded drain
 		// never armed and the process leaked until a signal killed
 		// it.
-		err = NewSession().Run(os.Stdin, os.Stdout)
+		err = session.Run(os.Stdin, os.Stdout)
 	case "oversize-fullpipe-free-lock":
 		// Wave-19.19 integration review, production shape: one batch
 		// frame whose encoded response fits the real stdout pipe
@@ -133,7 +138,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// main loop wrote -32001 inline on the free lock and wedged
 		// in write(2) ahead of shutdown, leaking the process until a
 		// signal killed it.
-		err = NewSession().Run(os.Stdin, os.Stdout)
+		err = session.Run(os.Stdin, os.Stdout)
 	case "full-stderr":
 		// Watcher force-exit independence (external review finding):
 		// the parent gives this session a stderr that is a full,
@@ -141,7 +146,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// be written.  The idle session must still exit non-zero when
 		// signalled, within the bounded watchdog window.
 		r, _ := io.Pipe()
-		err = NewSession().Run(r, io.Discard)
+		err = session.Run(r, io.Discard)
 	case "full-stderr-wedged":
 		// Wedged variant of the full-stderr signal shape (external
 		// review finding): the signal must be served by the
@@ -155,7 +160,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 			input.WriteString("{\"jsonrpc\":\"2.0\",\"id\":" + strconv.Itoa(i) +
 				",\"method\":\"iprange.v1.system.describe\",\"params\":{}}\n")
 		}
-		err = NewSession().Run(strings.NewReader(input.String()), blockingWriter{})
+		err = session.Run(strings.NewReader(input.String()), blockingWriter{session, mode})
 	case "graceful-fatal-full-stderr":
 		// Graceful-fatal-path independence (role-round finding): the
 		// session fails because its response write fails (the parent
@@ -173,7 +178,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// wait for LF or EOF: the session answers -32001 with id null
 		// and exits non-zero (spec iprange-jsonrpc-v1.md framing
 		// section).
-		err = NewSession().Run(os.Stdin, os.Stdout)
+		err = session.Run(os.Stdin, os.Stdout)
 	case "oversized-eof":
 		// Exactly LIMIT+1 payload bytes without LF, then EOF
 		// (role-round finding, round 2): the EOF-resolved frame is
@@ -181,7 +186,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// so the reader reports the framing failure: -32001 with id
 		// null and a non-zero exit, pinned for Go parity with the
 		// Rust reader.
-		err = NewSession().Run(os.Stdin, os.Stdout)
+		err = session.Run(os.Stdin, os.Stdout)
 	case "eof-first":
 		// Supervisor stop sequence: the response for one request is
 		// written, EOF follows immediately, and the termination
@@ -192,7 +197,7 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 		// this shape exited 0).  The response line on stdout tells
 		// the parent exactly when to signal.
 		input := "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"iprange.v1.system.describe\",\"params\":{}}\n"
-		err = NewSession().Run(strings.NewReader(input), os.Stdout)
+		err = session.Run(strings.NewReader(input), os.Stdout)
 	default:
 		os.Exit(2)
 	}
@@ -205,9 +210,26 @@ func TestTerminationSignalHelperProcess(t *testing.T) {
 
 // blockingWriter never accepts a write, like stdout whose pipe buffer
 // is full and never drained (the stalled-consumer wedge state).
-type blockingWriter struct{}
+type blockingWriter struct {
+	session *Session
+	mode    string
+}
 
-func (blockingWriter) Write([]byte) (int, error) { select {} }
+func (w blockingWriter) Write([]byte) (int, error) {
+	switch w.mode {
+	case "drain-wedge":
+		<-w.session.shutdownDone
+	case "wedged", "partial-wedge":
+		// One slot may have drained while the busy response waits for stdout.
+		for len(w.session.workTx) < QueuedLimit-1 {
+			time.Sleep(time.Millisecond)
+		}
+	default:
+		select {}
+	}
+	fmt.Fprintln(os.Stdout, "ready")
+	select {}
+}
 
 // startSignalHelper spawns the helper subprocess in one scenario.
 func startSignalHelper(t *testing.T, mode string) *exec.Cmd {
@@ -218,18 +240,34 @@ func startSignalHelper(t *testing.T, mode string) *exec.Cmd {
 	return cmd
 }
 
-// signalHelperExit runs one helper scenario, delivers one signal, and
-// returns the helper's exit code (wantNonZero=true) or its error.
+// runSignalTrials delivers a signal once the helper has reached its scenario.
 func runSignalTrials(t *testing.T, mode string, sig syscall.Signal, wantExit int) {
 	t.Helper()
 	for iteration := 0; iteration < 2; iteration++ {
 		cmd := startSignalHelper(t, mode)
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := cmd.Start(); err != nil {
 			t.Fatalf("start helper: %v", err)
 		}
-		// Let the session install its signal watcher and (for wedged
-		// and mid-drain) reach the target state before signalling.
-		time.Sleep(300 * time.Millisecond)
+		// Under emulation a fixed delay can expire before signal.Notify.
+		ready := make(chan error, 1)
+		go func() {
+			_, err := bufio.NewReader(stdout).ReadString('\n')
+			ready <- err
+		}()
+		select {
+		case err = <-ready:
+		case <-time.After(5 * time.Second):
+			err = fmt.Errorf("readiness timeout")
+		}
+		if err != nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+			t.Fatalf("%s helper readiness: %v", mode, err)
+		}
 		if err := cmd.Process.Signal(sig); err != nil {
 			cmd.Process.Kill()
 			t.Fatalf("signal %v: %v", sig, err)
@@ -1162,14 +1200,8 @@ func TestTerminationSignalFullStderrForcedExit(t *testing.T) {
 }
 
 func TestTerminationSignalEOFFirstWinsOverExitZero(t *testing.T) {
-	// Each trial here owns a helper subprocess, its own stdin/stdout
-	// pipes and its own descriptor table, and this test touches no
-	// package-level state, so the suite runs these concurrently
-	// instead of end-to-end.  Measured: the package needed 32.8 s
-	// serially and the slowest single test 5.41 s, so the limit on
-	// an identifiable test was never the problem -- serialization
-	// was.
-	t.Parallel()
+	// Keep this test serial. Other helpers starting concurrently can delay
+	// the parent beyond the child's 25 ms signal window.
 
 	// Third role-round finding: stdin closes right after one request
 	// and the termination signal lands while the process is inside

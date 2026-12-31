@@ -5,6 +5,7 @@ package reader
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/firehol/iprange/v4/go/internal/format"
@@ -19,9 +20,17 @@ import (
 // the io class of that open, not with the format-invalid class of the
 // two-page geometry check that would otherwise run first.
 func TestOpenImmutableRefusesUnbindableParentAsIO(t *testing.T) {
-	_, err := OpenImmutable("/proc/self/cmdline")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	_, err := OpenImmutable(filepath.Join(alias, "main"))
 	if err == nil {
-		t.Fatal("OpenImmutable accepted a procfs-shaped path")
+		t.Fatal("OpenImmutable accepted a symlinked parent")
 	}
 	var fe *format.Error
 	if !errors.As(err, &fe) {

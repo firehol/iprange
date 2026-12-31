@@ -25,6 +25,11 @@ const (
 	locatorConflictLimit = 8
 )
 
+// TimestampSortBudget leaves room for the lazy locator during fallback.
+func TimestampSortBudget(family uint8, budget uint64) uint64 {
+	return budget - min(unionLocatorBytes(family, budget), uint64(maxLocatorBytes))
+}
+
 // leafHint[K] is one locator entry: the family first key and its page
 // number. Its size equals the Rust LeafHint<K> size (8 bytes for IPv4,
 // 24 bytes for IPv6), so the 256 KiB budget yields the same hint

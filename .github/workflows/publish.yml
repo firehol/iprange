@@ -19,7 +19,8 @@ jobs:
          branch: ${{ steps.extract.outputs.branch }}
 
    build:
-      runs-on: ubuntu-latest
+      # Legacy tests pass non-UTF-8 argv through GNU timeout.
+      runs-on: ubuntu-24.04
       name: Build package
       needs: prep
       permissions:
@@ -41,6 +42,7 @@ jobs:
             git fetch --tags -f
         env:
            KEYURL: https://keyserver.ubuntu.com/pks/lookup?exact=on&op=get&search=
+      - uses: ./.github/actions/c-reference
       - name: Run build
         run: fakeroot ./packaging/git-build && ./configure && make check
         env:

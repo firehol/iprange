@@ -144,12 +144,12 @@ impl<R> LocalReject<R> {
 pub(crate) trait LocalGap<C: Codec> {
     type Reject;
 
-    fn previous<B: ByteSource>(
+    fn previous(
         &mut self,
         exact: bool,
-        cell: Option<B>,
+        cell: Option<C::Leaf>,
     ) -> Result<LocalPrevious<Self::Reject>>;
-    fn next<B: ByteSource>(&mut self, cell: Option<B>) -> Result<LocalNext<Self::Reject>>;
+    fn next(&mut self, cell: Option<C::Leaf>) -> Result<LocalNext<Self::Reject>>;
 }
 
 pub(crate) enum LocalPrevious<R> {
@@ -551,7 +551,7 @@ where
             };
             (predecessor, true)
         } else if path.as_slice().iter().all(|frame| frame.index == 0) {
-            match self.gap.previous::<S>(false, None)? {
+            match self.gap.previous(false, None)? {
                 LocalPrevious::Accept => (None, true),
                 LocalPrevious::Reject(_) => {
                     return Err(Error::Corrupt("absent B+tree predecessor was rejected"));
@@ -574,7 +574,7 @@ where
             .iter()
             .all(|frame| frame.index + 1 == frame.item_count)
         {
-            match self.gap.next::<S>(None)? {
+            match self.gap.next(None)? {
                 LocalNext::Accept => (None, true),
                 LocalNext::Reject(_) => {
                     return Err(Error::Corrupt("absent B+tree successor was rejected"));
@@ -723,8 +723,7 @@ fn validated_leaf<C: Codec, S: ByteSource>(
     page: S,
     header: &crate::slotted_page::Header,
     index: usize,
-) -> Result<crate::mapping::ByteRange<S>> {
+) -> Result<C::Leaf> {
     let cell = page::codec_cell::<C, _>(page, header, index)?;
-    C::validate_leaf(cell)?;
-    Ok(cell)
+    C::validate_leaf(cell)
 }

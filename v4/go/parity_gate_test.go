@@ -300,6 +300,27 @@ func TestParityLedgerMatchesTheGoSurface(t *testing.T) {
 	// Implementing an item flips its row to present and shrinks the
 	// list in the same commit.
 	requiredMissing := map[string]string{
+		"ImmutableMembershipSource::next_range": "Rust SDK extension awaiting a Go counterpart",
+		"ImmutableReader::membership_cursor_v4": "Rust SDK extension awaiting a Go counterpart",
+		"ImmutableReader::membership_cursor_v6": "Rust SDK extension awaiting a Go counterpart",
+		"LiveReader::membership_cursor_v4":      "Rust SDK extension awaiting a Go counterpart",
+		"LiveReader::membership_cursor_v6":      "Rust SDK extension awaiting a Go counterpart",
+		"MembershipCursorV4::next_range":        "Rust SDK extension awaiting a Go counterpart",
+		"MembershipCursorV4::seek":              "Rust SDK extension awaiting a Go counterpart",
+		"MembershipCursorV6::next_range":        "Rust SDK extension awaiting a Go counterpart",
+		"MembershipCursorV6::seek":              "Rust SDK extension awaiting a Go counterpart",
+		"PAGE_SIZE":                             "Rust SDK extension awaiting a Go counterpart",
+		"create_immutable_direct_v4":            "Rust SDK extension awaiting a Go counterpart",
+		"create_immutable_direct_v6":            "Rust SDK extension awaiting a Go counterpart",
+		"create_immutable_feed_v4_filtered":     "Rust SDK extension awaiting a Go counterpart",
+		"create_immutable_feed_v6_filtered":     "Rust SDK extension awaiting a Go counterpart",
+		"create_immutable_membership_v4":        "Rust SDK extension awaiting a Go counterpart",
+		"create_immutable_membership_v6":        "Rust SDK extension awaiting a Go counterpart",
+		"private_build":                         "Rust SDK extension awaiting a Go counterpart",
+		"private_build direct_v4":               "Rust SDK extension awaiting a Go counterpart",
+		"private_build feed_v4":                 "Rust SDK extension awaiting a Go counterpart",
+		"relocate_live_registration":            "Rust SDK extension awaiting a Go counterpart",
+
 		"CancellationToken::from_poll":                       "Rust async poll integration is not portable to Go; the nil token is the uncancellable form (recorded divergence)",
 		"scratch_maintenance remove_checkpointed_scratch":    "public scratch-removal export; the internal machine exists in internal/recovery",
 		"binary-format-v4.md:3155+ version-matched worker":   "worker containment implemented (m5 slice E + regression 2026-08-29 fail-closed) as an internal routing mechanism with no root symbol; the row stays missing-by-symbol with the implementation evidence in its note",
@@ -501,6 +522,18 @@ func methodOf(ref string) string {
 // is machine-checkable against the surface (Direction C requires the
 // named Go types to exist in the ledger).
 var rustTypeDivergence = map[string]string{
+	"ImmutableBuildBudget":      "Rust alias of ImmutableFeedBudget. Go uses its existing feed build API.",
+	"ImmutableBuildOutcome":     "Rust alias of ImmutableFeedOutcome. Go uses its existing feed build API.",
+	"ImmutableBuildReport":      "Rust alias of ImmutableFeedReport. Go uses its existing feed build API.",
+	"ImmutableBuildResult":      "Rust alias of ImmutableFeedResult. Go uses its existing feed build API.",
+	"ImmutableInputOrder":       "Go has no public immutable ordering selector.",
+	"ImmutableMembershipRange":  "Go has no public immutable membership build range.",
+	"ImmutableMembershipSource": "Go has no public immutable membership build source.",
+	"MembershipCursorV4":        "Go uses internal reader.MembershipRangeCursor4.",
+	"MembershipCursorV6":        "Go uses internal reader.MembershipRangeCursor6.",
+	"MembershipRange":           "Go uses internal reader.MembershipRange4 and MembershipRange6.",
+	"PAGE_SIZE":                 "Internal format.PageSize defines the Go wire page size.",
+
 	"MembershipCache":           "Only Rust offers writer-owned slots. Go reconstructs a persistent reverse tree in the draft.",
 	"Result":                    "no Go equivalent: Go functions return (value, error) pairs",
 	"Ipv4Key":                   "Go uses IPv4 (uint32 alias) / IPv6 key structs named IPv4/IPv6",

@@ -154,9 +154,8 @@ func TestScratchLineBound(t *testing.T) {
 func TestScratchBinaryV4(t *testing.T) {
 	var bytes []byte
 	bytes = append(bytes, []byte("iprange binary format v1.0\noptimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 3\n")...)
-	bytes = append(bytes, 0x4d, 0x3c, 0x2b, 0x1a) // 0x1a2b3c4d little endian
-	bytes = append(bytes, 1, 0, 0, 0, 2, 0, 0, 0)
-	bytes = append(bytes, 5, 0, 0, 0, 5, 0, 0, 0)
+	bytes = binary.NativeEndian.AppendUint32(bytes, 0x1a2b3c4d)
+	bytes = append(bytes, v4records(1, 2, 5, 5)...)
 	path := filepath.Join(t.TempDir(), "in.bin")
 	if err := os.WriteFile(path, bytes, 0o644); err != nil {
 		t.Fatal(err)
@@ -405,7 +404,7 @@ func TestScratchBinaryV6FullUniverse(t *testing.T) {
 	// legacy/binary.rs:286), so the streaming reader must accept it.
 	var payload []byte
 	payload = append(payload, []byte("iprange binary format v2.0\nipv6\noptimized\nrecord size 32\nrecords 1\nbytes 36\nlines 1\nunique ips 0\n")...)
-	payload = append(payload, 0x4d, 0x3c, 0x2b, 0x1a) // 0x1a2b3c4d little endian
+	payload = binary.NativeEndian.AppendUint32(payload, 0x1a2b3c4d)
 	payload = append(payload, make([]byte, 16)...)
 	for i := 0; i < 16; i++ {
 		payload = append(payload, 0xff)
@@ -439,10 +438,7 @@ func TestScratchBinaryV6AsymmetricLimbs(t *testing.T) {
 	// decode is a different range with the same per-record count, so
 	// only asserting the decoded limbs (and publishing the merged
 	// count below) detects it.
-	rec := make([]byte, 32)
-	rec[0] = 5 // from.lo
-	rec[16] = 9
-	rec[24] = 1 // to.hi
+	rec := v6record(5, 0, 9, 1)
 	value, ok := binaryRecord(true, rec)
 	if !ok {
 		t.Fatal("decode rejected")
@@ -453,7 +449,7 @@ func TestScratchBinaryV6AsymmetricLimbs(t *testing.T) {
 	}
 	var payload []byte
 	payload = append(payload, []byte("iprange binary format v2.0\nipv6\noptimized\nrecord size 32\nrecords 1\nbytes 36\nlines 1\nunique ips 18446744073709551621\n")...)
-	payload = append(payload, 0x4d, 0x3c, 0x2b, 0x1a)
+	payload = binary.NativeEndian.AppendUint32(payload, 0x1a2b3c4d)
 	payload = append(payload, rec...)
 	path := filepath.Join(t.TempDir(), "asym.bin")
 	if err := os.WriteFile(path, payload, 0o644); err != nil {
@@ -492,16 +488,16 @@ func TestScratchBinaryUniqueCountRules(t *testing.T) {
 	probes := []probe{
 		{"v1-nonopt-header-lie", "v4",
 			"iprange binary format v1.0\nnon-optimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 99\n",
-			[]byte{1, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0}, true},
+			v4records(1, 2, 5, 5), true},
 		{"v1-nonopt-honest", "v4",
 			"iprange binary format v1.0\nnon-optimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 3\n",
-			[]byte{1, 0, 0, 0, 2, 0, 0, 0, 5, 0, 0, 0, 5, 0, 0, 0}, false},
+			v4records(1, 2, 5, 5), false},
 		{"v1-overlap-above-sum", "v4",
 			"iprange binary format v1.0\nnon-optimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 10\n",
-			[]byte{1, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 5, 0, 0, 0}, true},
+			v4records(1, 3, 3, 5), true},
 		{"v1-overlap-below-max-record", "v4",
 			"iprange binary format v1.0\nnon-optimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 1\n",
-			[]byte{1, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 5, 0, 0, 0}, true},
+			v4records(1, 3, 3, 5), true},
 		{"v1-zero-records-header-4", "v4",
 			"iprange binary format v1.0\noptimized\nrecord size 8\nrecords 0\nbytes 4\nlines 0\nunique ips 4\n",
 			nil, true},
@@ -520,10 +516,10 @@ func TestScratchBinaryUniqueCountRules(t *testing.T) {
 			// violation C refuses, which the earlier probes never
 			// reached.
 			"iprange binary format v1.0\nnon-optimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 3\n",
-			[]byte{1, 0, 0, 0, 100, 0, 0, 0, 50, 0, 0, 0, 60, 0, 0, 0}, true},
+			v4records(1, 100, 50, 60), true},
 		{"v1-lower-bracket-honest", "v4",
 			"iprange binary format v1.0\nnon-optimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 100\n",
-			[]byte{1, 0, 0, 0, 100, 0, 0, 0, 50, 0, 0, 0, 60, 0, 0, 0}, false},
+			v4records(1, 100, 50, 60), false},
 		{"v2-ordered-nonopt-lie", "v6",
 			// header "non-optimized" over STRICTLY ORDERED non-adjacent
 			// records: C's derived flag is true despite the header, so
@@ -539,7 +535,7 @@ func TestScratchBinaryUniqueCountRules(t *testing.T) {
 			// count sits inside the bracket: only the claims-optimized
 			// refusal catches it.
 			"iprange binary format v1.0\noptimized\nrecord size 8\nrecords 2\nbytes 20\nlines 2\nunique ips 5\n",
-			[]byte{1, 0, 0, 0, 3, 0, 0, 0, 3, 0, 0, 0, 5, 0, 0, 0}, true},
+			v4records(1, 3, 3, 5), true},
 		{"v2-nonopt-header-trusted", "v6",
 			"iprange binary format v2.0\nipv6\nnon-optimized\nrecord size 32\nrecords 2\nbytes 68\nlines 2\nunique ips 7\n",
 			append(v6record(0, 0, 9, 0), v6record(10, 0, 19, 0)...), false},
@@ -548,7 +544,7 @@ func TestScratchBinaryUniqueCountRules(t *testing.T) {
 		t.Run(p.name, func(t *testing.T) {
 			var payload []byte
 			payload = append(payload, []byte(p.header)...)
-			payload = append(payload, 0x4d, 0x3c, 0x2b, 0x1a)
+			payload = binary.NativeEndian.AppendUint32(payload, 0x1a2b3c4d)
 			payload = append(payload, p.records...)
 			path := filepath.Join(dir, p.name+".bin")
 			if err := os.WriteFile(path, payload, 0o644); err != nil {
@@ -615,9 +611,17 @@ func drainBinarySource(t *testing.T, kind string, path string) error {
 // (bytes 8-15) per field, native byte order.
 func v6record(fromLo, fromHi, toLo, toHi uint64) []byte {
 	raw := make([]byte, 32)
-	binary.LittleEndian.PutUint64(raw[0:8], fromLo)
-	binary.LittleEndian.PutUint64(raw[8:16], fromHi)
-	binary.LittleEndian.PutUint64(raw[16:24], toLo)
-	binary.LittleEndian.PutUint64(raw[24:32], toHi)
+	binary.NativeEndian.PutUint64(raw[0:8], fromLo)
+	binary.NativeEndian.PutUint64(raw[8:16], fromHi)
+	binary.NativeEndian.PutUint64(raw[16:24], toLo)
+	binary.NativeEndian.PutUint64(raw[24:32], toHi)
 	return raw
+}
+
+func v4records(endpoints ...uint32) []byte {
+	var data []byte
+	for _, ip := range endpoints {
+		data = binary.NativeEndian.AppendUint32(data, ip)
+	}
+	return data
 }

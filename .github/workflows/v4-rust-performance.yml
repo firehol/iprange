@@ -33,12 +33,21 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
-      - name: Build the benchmark worker
+      - name: Build and run the loose performance gate
+        shell: bash
         run: |
-          cargo build --manifest-path v4/rust/Cargo.toml \
-            --profile bench -p iprange-livedb --bin iprange-v4-worker
-
-      - name: Run the loose performance gate
-        run: |
-          cargo bench --manifest-path v4/rust/Cargo.toml \
-            -p iprange-livedb --bench update_ipsets -- ci
+          set -euo pipefail
+          # Cargo can place the benchmark in a hashed build directory.
+          # Stage the exact artifacts together for sibling worker discovery.
+          stage=$(mktemp -d "$RUNNER_TEMP/benchmark.XXXXXXXX")
+          cargo build --locked --manifest-path v4/rust/Cargo.toml \
+            --profile bench -p iprange-livedb --bin iprange-v4-worker \
+            --bench update_ipsets --message-format=json-render-diagnostics \
+            > "$stage/artifacts.json"
+          for target in iprange-v4-worker update_ipsets; do
+            executable=$(jq -er --arg name "$target" \
+              'select(.reason == "compiler-artifact" and .target.name == $name and .executable) | .executable' \
+              "$stage/artifacts.json")
+            cp -- "$executable" "$stage/$target"
+          done
+          "$stage/update_ipsets" ci

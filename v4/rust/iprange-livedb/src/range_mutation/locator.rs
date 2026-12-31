@@ -10,7 +10,7 @@ use crate::range_tree::{RangeCodec, Record as Range};
 
 use super::{account_private_insert, insert_private_gap, EncodedRange, PrivateGap, RangeStore};
 
-const MAX_LOCATOR_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_LOCATOR_BYTES: u64 = 256 * 1024;
 // Stop paying locator branches once the input proves to be an overwrite run.
 const LOCATOR_CONFLICT_LIMIT: u8 = 8;
 

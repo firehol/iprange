@@ -225,7 +225,12 @@ impl<'a> DraftStore<'a> {
         self.assign_input(from, to, value, input)
     }
 
-    fn assign<K: crate::key::IpKey>(&mut self, from: K, to: K, value: u32) -> Result<bool> {
+    pub(crate) fn assign<K: crate::key::IpKey>(
+        &mut self,
+        from: K,
+        to: K,
+        value: u32,
+    ) -> Result<bool> {
         let mut root = self.draft.meta.range_root;
         let mut count = self.draft.meta.range_record_count;
         let changed = if self.draft.range_tree_private {

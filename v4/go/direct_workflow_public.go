@@ -46,12 +46,15 @@ type LastSeenRefresh struct {
 // workflows own the assignment input, timestamp workflows own the
 // coverage union input.
 type directWorkflowState struct {
+	draft        *writer.Draft
 	w            mutationHost
 	cancellation *CancellationToken
 	workflow     WorkflowKind
 	inputRecords uint64
 	assignment   *writer.AssignmentInput
 	coverage     *writer.UnionInput
+	input4       *timestampInput[AddressRange4]
+	input6       *timestampInput[AddressRange6]
 	edit         *writer.WriterEdit
 }
 
@@ -183,6 +186,7 @@ func beginExactDirectState(h mutationHost, workflow WorkflowKind, cancellation *
 	}
 	family := h.coreOf().BaseInfo().AddressFamily
 	state := &directWorkflowState{
+		draft:        h.coreOf().Draft(),
 		w:            h,
 		cancellation: cancellation,
 		workflow:     workflow,
@@ -192,6 +196,13 @@ func beginExactDirectState(h mutationHost, workflow WorkflowKind, cancellation *
 	case WorkflowFirstSeenRefresh, WorkflowLastSeenRefresh:
 		coverage := writer.NewUnionInput(family, format.ValueKindDirect, h.coreOf().Budget().MaxHeapBytes)
 		state.coverage = &coverage
+		h.coreOf().OnTimestampRelease(state.releaseTimestamp)
+		budget := writer.TimestampSortBudget(family, h.coreOf().Budget().MaxHeapBytes)
+		if family == format.AddressFamilyIPv4 {
+			state.input4 = &timestampInput[AddressRange4]{budget: budget, width: 8, streaming: budget < timestampSample*8}
+		} else {
+			state.input6 = &timestampInput[AddressRange6]{budget: budget, width: 32, streaming: budget < timestampSample*32}
+		}
 	default:
 		assignment := writer.NewAssignmentInput(family, h.coreOf().Budget().MaxHeapBytes)
 		state.assignment = &assignment
@@ -421,11 +432,7 @@ func (s *directWorkflowState) addTimestampV4(ranges []AddressRange4, value uint3
 			if r.From > r.To {
 				return s.w.abortAfter(&format.Error{Code: format.CodeInvalidArgument, Detail: "range start exceeds range end"})
 			}
-			if s.coverage.IsGeneral() {
-				if _, err := s.edit.AssignV4(uint32(r.From), uint32(r.To), value); err != nil {
-					return s.w.abortAfter(err)
-				}
-			} else if err := s.edit.AddPrivateConstantRangeV4(uint32(r.From), uint32(r.To), value, s.coverage); err != nil {
+			if err := s.input4.push(s.edit, r, value, s.cancellation, compareStart4, s.emit4); err != nil {
 				return s.w.abortAfter(err)
 			}
 			work.RangeConsumed(1)
@@ -472,11 +479,7 @@ func (s *directWorkflowState) addTimestampV6(ranges []AddressRange6, value uint3
 			if r.FromHi > r.ToHi || (r.FromHi == r.ToHi && r.FromLo > r.ToLo) {
 				return s.w.abortAfter(&format.Error{Code: format.CodeInvalidArgument, Detail: "range start exceeds range end"})
 			}
-			if s.coverage.IsGeneral() {
-				if _, err := s.edit.AssignV6(r.FromHi, r.FromLo, r.ToHi, r.ToLo, value); err != nil {
-					return s.w.abortAfter(err)
-				}
-			} else if err := s.edit.AddPrivateConstantRangeV6(r.FromHi, r.FromLo, r.ToHi, r.ToLo, value, s.coverage); err != nil {
+			if err := s.input6.push(s.edit, r, value, s.cancellation, compareStart6, s.emit6); err != nil {
 				return s.w.abortAfter(err)
 			}
 			work.RangeConsumed(1)
@@ -510,7 +513,7 @@ func (s *directWorkflowState) requireActive() error {
 	if err := s.w.healthy(); err != nil {
 		return publicError(err)
 	}
-	if !s.w.coreOf().WorkflowInputOpen() {
+	if s.w.coreOf().Draft() != s.draft || !s.w.coreOf().WorkflowInputOpen() {
 		return &Error{Code: format.CodeWrongState, Detail: "workflow input is not active"}
 	}
 	return nil
@@ -625,6 +628,17 @@ func (s *directWorkflowState) finishTimestamp(merge func(edit *writer.WriterEdit
 		if s.coverage == nil {
 			return &Error{Code: format.CodeWrongState, Detail: "timestamp workflow has direct replacement input"}
 		}
+		if err := s.cancellation.check(); err != nil {
+			return err
+		}
+		if s.input4 != nil {
+			if err := s.input4.finish(edit, s.cancellation, compareStart4, s.emit4); err != nil {
+				return err
+			}
+		} else if err := s.input6.finish(edit, s.cancellation, compareStart6, s.emit6); err != nil {
+			return err
+		}
+		s.w.coreOf().ReleaseTimestamp()
 		return edit.FinishPrivateConstantRanges(s.coverage)
 	}); err != nil {
 		return nil, s.w.abortAfter(err)

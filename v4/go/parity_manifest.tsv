@@ -875,3 +875,23 @@ surface	LiveWriter::attach_membership_cache		removed	Rust opt-in cache only. Go 
 surface	LiveWriter::take_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
 surface	LiveWriter::uses_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
 surface	MembershipTransaction::enable_membership_cache		removed	Rust opt-in cache only. Go reads marked files and restores persistent indexing on mutation.
+surface	ImmutableMembershipSource::next_range	ImmutableMembershipSource.NextRange	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	ImmutableReader::membership_cursor_v4	ImmutableReader.MembershipCursorV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	ImmutableReader::membership_cursor_v6	ImmutableReader.MembershipCursorV6	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	LiveReader::membership_cursor_v4	LiveReader.MembershipCursorV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	LiveReader::membership_cursor_v6	LiveReader.MembershipCursorV6	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	MembershipCursorV4::next_range	MembershipCursorV4.NextRange	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	MembershipCursorV4::seek	MembershipCursorV4.Seek	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	MembershipCursorV6::next_range	MembershipCursorV6.NextRange	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	MembershipCursorV6::seek	MembershipCursorV6.Seek	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	PAGE_SIZE	PageSize	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	create_immutable_direct_v4	CreateImmutableDirectV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	create_immutable_direct_v6	CreateImmutableDirectV6	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	create_immutable_feed_v4_filtered	CreateImmutableFeedV4Filtered	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	create_immutable_feed_v6_filtered	CreateImmutableFeedV6Filtered	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	create_immutable_membership_v4	CreateImmutableMembershipV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	create_immutable_membership_v6	CreateImmutableMembershipV6	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	private_build	PrivateBuild	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	private_build direct_v4	PrivateBuildDirectV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	private_build feed_v4	PrivateBuildFeedV4	missing	Rust SDK extension has no exported Go counterpart. Track until ported.
+surface	relocate_live_registration	RelocateLiveRegistration	missing	Rust SDK extension has no exported Go counterpart. Track until ported.

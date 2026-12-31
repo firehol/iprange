@@ -555,3 +555,14 @@ func (e *WriterEdit) AssignV4(from, to uint32, value uint32) (bool, error) {
 func (e *WriterEdit) AssignV6(fromHi, fromLo, toHi, toLo uint64, value uint32) (bool, error) {
 	return e.store.AssignV6(fromHi, fromLo, toHi, toLo, value)
 }
+
+// OnTimestampRelease attaches sorting scratch to the current input's lifetime.
+func (c *Core) OnTimestampRelease(release func()) { c.releaseTimestamp = release }
+
+// ReleaseTimestamp frees sorting scratch even if a stale handle survives abort.
+func (c *Core) ReleaseTimestamp() {
+	if c.releaseTimestamp != nil {
+		c.releaseTimestamp()
+		c.releaseTimestamp = nil
+	}
+}

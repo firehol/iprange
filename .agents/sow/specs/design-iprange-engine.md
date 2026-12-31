@@ -237,9 +237,24 @@ payload before the range map stores its internal ID. Adjacent ranges coalesce
 when their complete canonical payloads are equal, independent of which call
 created them.
 
-High-level feed/direct/timestamp ingestion normalizes unordered input directly
-into operation-private COW state in the destination. It never requires the
+High-level feed, direct and timestamp ingestion normalizes unordered
+input into private COW state in the destination. It never requires the
 caller to presort input and never creates an external sorting file.
+
+First-seen and last-seen refreshes union value-free IPv4 or IPv6 ranges.
+Both SDKs validate and count each incoming record once across batches.
+With enough heap they sample the first 32 records inline. Nondecreasing
+starts continue through the streaming builder. A later reversal uses the
+existing tree insertion path. Short streams finish from the inline sample.
+
+An inversion in the sample selects a growable buffer. Its budget covers
+both allocations during growth and leaves room for the IPv4 locator.
+If the next growth or run cursors cannot fit, replay buffered ranges in
+arrival order and continue streaming. Otherwise sort runs of at most
+4,096 ranges by start, then merge them into the coverage builder. Poll
+cancellation during growth, sorting and replay at least once per run or
+4,096 records. Release temporary input before merging with committed
+data. Direct replacements continue to preserve assignment order.
 
 Public cardinalities use the exact fixed-size 129-bit type, which represents
 the full IPv6 space and combined-family counts without wrapping or saturation.

@@ -10,6 +10,7 @@ use crate::workflow::{
     AddressRange, FirstSeenRemovalSink, ReplacementReportInput, WorkflowKind, WorkflowReport,
 };
 
+use super::timestamp_input::TimestampInput;
 use super::workflow::FinishedState;
 use super::workflow::{
     classify, complete_workflow, drain_source, require_input_active, require_input_family,
@@ -57,8 +58,8 @@ pub(crate) struct ExactDirectState {
 enum DirectInputState {
     ReplacementV4(crate::range_mutation::AssignmentInput<Ipv4Key>),
     ReplacementV6(crate::range_mutation::AssignmentInput<Ipv6Key>),
-    TimestampV4(crate::range_mutation::UnionInput<Ipv4Key>),
-    TimestampV6(crate::range_mutation::UnionInput<Ipv6Key>),
+    TimestampV4(TimestampInput<Ipv4Key>),
+    TimestampV6(TimestampInput<Ipv6Key>),
 }
 
 impl LiveWriter {
@@ -162,12 +163,12 @@ impl LiveWriter {
                 (false, AddressFamily::Ipv6) => DirectInputState::ReplacementV6(
                     crate::range_mutation::AssignmentInput::new(max_heap_bytes),
                 ),
-                (true, AddressFamily::Ipv4) => DirectInputState::TimestampV4(
-                    crate::range_mutation::UnionInput::new(ValueKind::Direct, max_heap_bytes),
-                ),
-                (true, AddressFamily::Ipv6) => DirectInputState::TimestampV6(
-                    crate::range_mutation::UnionInput::new(ValueKind::Direct, max_heap_bytes),
-                ),
+                (true, AddressFamily::Ipv4) => {
+                    DirectInputState::TimestampV4(TimestampInput::new(max_heap_bytes))
+                }
+                (true, AddressFamily::Ipv6) => {
+                    DirectInputState::TimestampV6(TimestampInput::new(max_heap_bytes))
+                }
             },
         })
     }
@@ -374,11 +375,7 @@ impl ExactDirectState {
                 &mut self.input_records,
                 |range| {
                     require_ordered(range.from, range.to)?;
-                    if state.is_general() {
-                        edit.assign_v4(range.from, range.to, value).map(|_| ())
-                    } else {
-                        edit.add_private_constant_range(range.from, range.to, value, state)
-                    }
+                    state.push(edit, range, value, &self.cancellation)
                 },
             )
         })
@@ -406,11 +403,7 @@ impl ExactDirectState {
                 &mut self.input_records,
                 |range| {
                     require_ordered(range.from, range.to)?;
-                    if state.is_general() {
-                        edit.assign_v6(range.from, range.to, value).map(|_| ())
-                    } else {
-                        edit.add_private_constant_range(range.from, range.to, value, state)
-                    }
+                    state.push(edit, range, value, &self.cancellation)
                 },
             )
         })
@@ -529,8 +522,8 @@ impl ExactDirectState {
         let before = writer.core.base_info();
         let cancellation = self.cancellation.clone();
         writer.mutate(|edit| match &mut self.input {
-            DirectInputState::TimestampV4(state) => edit.finish_private_constant_ranges(state),
-            DirectInputState::TimestampV6(state) => edit.finish_private_constant_ranges(state),
+            DirectInputState::TimestampV4(state) => state.finish(edit, &cancellation),
+            DirectInputState::TimestampV6(state) => state.finish(edit, &cancellation),
             DirectInputState::ReplacementV4(_) | DirectInputState::ReplacementV6(_) => Err(
                 Error::WrongState("timestamp workflow has direct replacement input"),
             ),

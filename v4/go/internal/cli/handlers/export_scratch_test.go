@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"net/netip"
 	"testing"
@@ -105,7 +106,7 @@ func TestScratchExportLegacyHeader(t *testing.T) {
 		t.Fatalf("v6 header: %q", v6)
 	}
 	record := legacyBinaryRecordV4(0xC0000200, 0xC00002FF)
-	if len(record) != 8 || record[0] != 0x00 || record[3] != 0xc0 || record[4] != 0xff || record[7] != 0xc0 {
+	if len(record) != 8 || binary.NativeEndian.Uint32(record) != 0xc0000200 || binary.NativeEndian.Uint32(record[4:]) != 0xc00002ff {
 		t.Fatalf("record v4: %x", record)
 	}
 }

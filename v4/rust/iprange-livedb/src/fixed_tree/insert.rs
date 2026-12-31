@@ -94,7 +94,7 @@ pub(super) fn require_leaf<C: Codec>(leaf_cell: &[u8]) -> Result<()> {
     if leaf_cell.is_empty() || leaf_cell.len() > C::MAX_LEAF_SIZE {
         return Err(Error::InvalidArgument("wrong B+tree leaf size"));
     }
-    C::validate_leaf(leaf_cell)
+    C::validate_leaf(leaf_cell).map(drop)
 }
 
 pub(super) fn require_replacement<C: Codec>(key: C::Key, cells: &[&[u8]]) -> Result<()> {

@@ -84,6 +84,7 @@ func (c *Core) FinishClose(plan ClosePlan) error {
 // verify the committed generation is intact (Rust
 // WriterCore::discard_unpublished).
 func (c *Core) DiscardUnpublished() error {
+	c.ReleaseTimestamp()
 	if err := fault.Fail("commit.discard_unpublished"); err != nil {
 		return err
 	}

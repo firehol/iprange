@@ -74,6 +74,9 @@ impl<'a> WriterEdit<'a> {
         value: u32,
         state: &mut crate::range_mutation::UnionInput<K>,
     ) -> Result<()> {
+        if state.is_general() {
+            return self.store.assign(from, to, value).map(drop);
+        }
         self.store
             .add_private_constant_range(from, to, value, state)
     }

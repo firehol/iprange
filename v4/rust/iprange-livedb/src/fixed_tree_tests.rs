@@ -54,15 +54,15 @@ impl CursorItem<U32Codec> for U32Item {
 impl LocalGap<U32Codec> for AcceptGap {
     type Reject = ();
 
-    fn previous<B: ByteSource>(
+    fn previous(
         &mut self,
         _exact: bool,
-        _cell: Option<B>,
+        _cell: Option<[u8; 8]>,
     ) -> Result<LocalPrevious<Self::Reject>> {
         Ok(LocalPrevious::Accept)
     }
 
-    fn next<B: ByteSource>(&mut self, _cell: Option<B>) -> Result<LocalNext<Self::Reject>> {
+    fn next(&mut self, _cell: Option<[u8; 8]>) -> Result<LocalNext<Self::Reject>> {
         Ok(LocalNext::Accept)
     }
 }
@@ -480,6 +480,15 @@ fn lower_bound_reuses_its_final_probe() {
     assert_eq!(result.unwrap(), (5, true));
     assert_eq!(calls, 3);
     assert_eq!(work.key_probes, 3);
+
+    // Probe 4 first, then finish at 3 without reading 4 a second time.
+    let mut probes = Vec::new();
+    let result = page::lower_bound_by::<U32Codec, _>(&header, 4, true, |index| {
+        probes.push(index);
+        Ok(index as u32)
+    });
+    assert_eq!(result.unwrap(), (4, true));
+    assert_eq!(probes, [4, 2, 3]);
 }
 
 #[test]

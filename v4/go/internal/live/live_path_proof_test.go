@@ -26,10 +26,20 @@ import (
 	"github.com/firehol/iprange/v4/go/internal/format"
 )
 
-// procfsShapedPath is one regular file whose parent is a magic symlink,
-// so binding the parent fails with ENOTDIR while the open of the file
-// itself succeeds.
-const procfsShapedPath = "/proc/self/cmdline"
+// A local parent symlink isolates the binding failure from filesystem
+// support checks and procfs emulation under QEMU.
+func unbindablePath(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(dir, alias); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(alias, "main")
+}
 
 func requireCode(t *testing.T, label string, err error, want format.ErrorCode) {
 	t.Helper()
@@ -49,8 +59,8 @@ func requireCode(t *testing.T, label string, err error, want format.ErrorCode) {
 // whose identity and path proofs are not folded: both keep their own
 // namespace classes.
 func TestOpenLiveReaderNamespaceProofsAreNotFolded(t *testing.T) {
-	_, err := OpenLiveReader(procfsShapedPath, nil)
-	requireCode(t, "live reader on a procfs-shaped path", err, format.CodeIO)
+	_, err := OpenLiveReader(unbindablePath(t), nil)
+	requireCode(t, "live reader on a symlinked parent", err, format.CodeIO)
 
 	dir := t.TempDir()
 	main := createLiveDatabaseForClassTest(t, dir)
@@ -66,21 +76,21 @@ func TestOpenLiveReaderNamespaceProofsAreNotFolded(t *testing.T) {
 // LiveSource::open: bind_live_main propagates verify_path unchanged, so
 // the unbindable parent is the io class.
 func TestOpenLiveValidationSourcePropagatesPathProofClass(t *testing.T) {
-	opened, failure := OpenLiveValidationSource(procfsShapedPath, nil)
+	opened, failure := OpenLiveValidationSource(unbindablePath(t), nil)
 	if opened != nil {
-		t.Fatal("the validation live source accepted a procfs-shaped path")
+		t.Fatal("the validation live source accepted a symlinked parent")
 	}
 	if failure == nil {
 		t.Fatal("the validation live source reported no failure")
 	}
-	requireCode(t, "validation live source on a procfs-shaped path", failure.Cause, format.CodeIO)
+	requireCode(t, "validation live source on a symlinked parent", failure.Cause, format.CodeIO)
 }
 
 // The source-guard arm of the same registration folds the same proof
 // through the coordination class, matching Rust bind_current.
 func TestOpenLiveSourceCurrentFoldsPathProofToCoordination(t *testing.T) {
-	_, err := OpenLiveSourceCurrent(procfsShapedPath, nil)
-	requireCode(t, "snapshot live source on a procfs-shaped path", err,
+	_, err := OpenLiveSourceCurrent(unbindablePath(t), nil)
+	requireCode(t, "snapshot live source on a symlinked parent", err,
 		format.CodeLiveRecoveryCoordinationUnavailable)
 
 	dir := t.TempDir()
@@ -117,13 +127,13 @@ func TestOpenLiveSourceCandidatePathProofIsCandidateChanged(t *testing.T) {
 	}
 	token := bootstrap.RecoveryCandidateToken{MetaPage: 1, Device: identity.device,
 		Inode: identity.inode, TransactionID: 3}
-	source, err := OpenLiveSourceCandidate(procfsShapedPath, token, nil)
+	source, err := OpenLiveSourceCandidate(unbindablePath(t), token, nil)
 	if source != nil {
-		t.Fatal("the candidate source accepted a procfs-shaped path")
+		t.Fatal("the candidate source accepted a symlinked parent")
 	}
 	// The token identity of a procfs file cannot match, so the
 	// candidate-changed class is the first refusal; the proof that the
 	// fold is in place is the class itself.
-	requireCode(t, "candidate live source on a procfs-shaped path", err,
+	requireCode(t, "candidate live source on a symlinked parent", err,
 		format.CodeRecoveryCandidateChanged)
 }
